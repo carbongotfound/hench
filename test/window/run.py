@@ -1,0 +1,62 @@
+import subprocess,os,shutil,re,time,sys
+HERE=os.path.dirname(os.path.abspath(__file__))
+from playwright.sync_api import sync_playwright
+from common import hire
+D='/tmp/hench-e2e'; shutil.rmtree(D,ignore_errors=True); os.makedirs('/tmp/hench-e2e-junk',exist_ok=True)
+O='/tmp/hench-pics/shots'; shutil.rmtree(O,ignore_errors=True); os.makedirs(O)
+llm=subprocess.Popen([sys.executable,HERE+'/llm.py'])
+app=subprocess.Popen([os.environ.get('HENCH','/tmp/hench')],env={**os.environ,'HENCH_DATA':D},stdout=subprocess.PIPE,text=True)
+url=re.search(r'http\S+',app.stdout.readline()).group()
+import threading; threading.Thread(target=lambda:[print('  ',l.strip()) for l in app.stdout],daemon=True).start()
+bad=[]
+def ok(c,what): print(('PASS ' if c else 'FAIL ')+what); (c or bad.append(what))
+try:
+  with sync_playwright() as p:
+    b=p.chromium.launch(); c=b.new_context(viewport={'width':1360,'height':860}); g=c.new_page()
+    g.on('pageerror',lambda e:(print('PAGE ERROR',e),bad.append('page error '+str(e)))); g.on('console',lambda m:m.type=='error' and print('CONSOLE',m.text[:300]))
+    n=[0]
+    def shot(name): n[0]+=1; g.wait_for_timeout(250); g.screenshot(path=f'{O}/{n[0]:02d}-{name}.png')
+    g.goto(url); g.wait_for_selector('.start .name'); shot('start')
+    g.fill('.start .name','Sam'); g.press('.name','Enter'); g.wait_for_selector('.eats'); g.click('.one >> text=Kludge'); g.click('.eats >> text=Looking things up'); g.click('.eats >> text=Writing'); shot('hire'); g.click('.floor button.go'); g.wait_for_selector('.floor .cast, .floor .more')
+    if g.locator('.floor .more').count(): g.click('text=Something else')
+    g.click('.floor .cast >> text=Something else'); g.fill('dialog input >> nth=0','Local'); g.fill('dialog input >> nth=1','http://127.0.0.1:9922/v1'); g.fill('dialog input >> nth=2','k-secret-123'); g.press('dialog input >> nth=2','Tab')
+    g.wait_for_selector('text=2 models found'); g.fill('dialog input >> nth=3','big-model'); g.fill('dialog input >> nth=4','small-model'); shot('connect'); g.click('dialog >> text=Save'); g.wait_for_selector('.start',state='detached',timeout=9000)
+    g.wait_for_selector('.tile'); shot('hello')
+    ok(g.locator('.rail .tile').count()==4,'four bots'); ok("everyone's in" in g.inner_text('.log') and 'writing' in g.inner_text('.log'),'Guv heard what you said'); ok(g.locator('.tile .main').count()==0,'no bot has a star')
+    def say(t): g.fill('.comp textarea',t); g.press('.comp textarea','Enter')
+    def idle(): g.wait_for_function("()=>!document.querySelector('.busy, .line button[title^=Stop]')",timeout=15000); g.wait_for_timeout(200)
+    say('compare two cheap keyboards'); g.wait_for_timeout(700); shot('working'); idle(); shot('compare')
+    ok('wins at $39' in g.inner_text('.log'),'answer with table'); ok(g.locator('.bub table').count()==1,'table drawn')
+    ok(g.locator('.tile[data-id] .dot').count()==1,'Snoop shows unread')
+    g.click('.file'); g.wait_for_timeout(600); shot('page')
+    fr=g.frame_locator('dialog iframe'); ok('script ran, network blocked' in fr.locator('#n').inner_text(),'page runs scripts without network')
+    fr.locator('button').click(); g.wait_for_timeout(200); ok('No routine called' in g.inner_text('.note'),'page button names a missing routine')
+    g.click('dialog button[title=Close]')
+    say('every weekday at 8 tell me what is due'); idle(); shot('routine'); ok(g.locator('.sent').count()==1,'handoff button'); g.click('.tabs >> text=Routines'); g.wait_for_timeout(300); shot('routines'); ok('Morning brief' in g.inner_text('.page'),'routine on its tab'); g.click('.page .switch'); g.wait_for_timeout(400); ok('Paused' in g.inner_text('.page'),'switch pauses routine'); g.click('.page .switch'); g.wait_for_timeout(200); g.click('.tabs >> text=Chat'); g.wait_for_timeout(300); g.click('.pill >> text=Bot settings'); shot('page-settings'); ok('token' not in g.inner_text('body').lower(),'no tokens on show'); g.click('.subs >> text=Knows'); shot('page-knowledge'); ok('Likes the brief' in g.inner_text('.page'),'memory on the page'); g.keyboard.press('Escape'); g.wait_for_timeout(200); ok(g.locator('.page').count()==0,'Esc closes the page')
+    say('tidy up the junk folder'); g.wait_for_selector('.card.open .w',timeout=8000); shot('approve2'); ok(os.path.exists('/tmp/hench-e2e-junk'),'nothing deleted before OK'); ok(g.locator('.card.open >> text=Always allow').count()==0,'no always-allow for deleting');
+    g.click('.card.open button.go'); idle(); shot('tidied'); ok(not os.path.exists('/tmp/hench-e2e-junk'),'deleted after OK')
+    say('ask me a question'); g.wait_for_selector('.card.open.ask'); shot('ask'); g.click('.card.open >> text=75%'); g.wait_for_timeout(600); idle(); ok('75%' in g.inner_text('.log') and 'Got it' in g.inner_text('.log'),'question answered')
+    say('show me code'); idle(); shot('code')
+    say('slow please'); g.wait_for_timeout(900); g.press('.comp textarea','Escape'); idle(); ok('Stopped.' in g.inner_text('.log'),'stop works')
+    m=g.locator('.msg:not(.me)').last; m.scroll_into_view_if_needed(); m.hover()
+    g.locator('.msg:not(.me)').nth(-2).hover(); g.wait_for_timeout(100); g.locator('.msg:not(.me)').nth(-2).locator('button[title=React]').click(); g.click('.menu >> text=🔥'); g.wait_for_timeout(300); ok(g.locator('.react').count()==1,'reaction')
+    g.locator('.msg:not(.me)').nth(-2).hover(); g.locator('.msg:not(.me)').nth(-2).locator('button[title=Reply]').click(); say('nice one'); idle(); shot('reply'); ok(g.locator('.quote').count()==1,'reply quote')
+    g.set_input_files if 0 else None
+    with g.expect_file_chooser() as fc: g.click('.comp button[title="Add files"]')
+    fc.value.set_files('/tmp/av.png'); g.wait_for_selector('.chip.img'); shot('attach'); g.wait_for_timeout(1500); say('look at this picture'); idle(); shot('image'); ok(g.locator('.pic img').count()==1,'picture in chat')
+    g.click('.pill >> text=Bot settings'); g.click('.subs >> text=Files'); g.wait_for_timeout(400); shot('library'); ok(g.locator('.lib img').count()==1 and 'example.com/boards' in g.inner_text('.page'),'library lists image and link'); g.click('.pill >> text=Chat')
+    g.keyboard.press('Control+k'); g.keyboard.type('keyb'); g.wait_for_timeout(500); shot('palette'); g.keyboard.press('Enter'); g.wait_for_timeout(500); ok(g.locator('.found').count()==1,'search jumps to message')
+    g.keyboard.press('Control+n'); g.wait_for_timeout(300); g.fill('.maker input','Zed'); shot('maker'); g.click('.maker button.go'); g.wait_for_timeout(500); ok('Zed' in g.inner_text('.pill') and "What should I be good at" in g.inner_text('.log'),'new bot opens and asks for its job'); g.keyboard.press('Control+Shift+M'); g.wait_for_timeout(300); shot('apps'); g.fill('.apps input','git'); g.wait_for_timeout(200); ok(g.locator('.app b').all_inner_texts()[:2]==['GitHub','GitLab'],'app search'); shot('apps-search'); g.click('.apps >> text=Bot templates'); shot('templates'); g.click('.apps .cast >> text=Noggin'); g.click('.maker button.go'); g.wait_for_timeout(500); ok('Noggin' in g.inner_text('.pill') and 'Tutor' in g.inner_text('.pill'),'template bot')
+    g.keyboard.press('Control+Shift+N'); g.fill('dialog input','Study team'); g.click('dialog .cast button >> nth=0'); g.click('dialog .cast button >> nth=1'); shot('group'); g.click('dialog >> text=Create'); g.wait_for_timeout(400); 
+    g.type('.comp textarea','@s'); g.wait_for_timeout(200); shot('mention'); g.keyboard.press('Enter'); g.keyboard.type('hello there'); g.keyboard.press('Enter'); idle(); shot('groupchat'); ok(g.locator('.msg.ing').count()>=1,'group answer')
+    for t in ['general','account','models','bot','rules','vault','keys']:
+        g.evaluate(f"import('/forms.js').then(m=>m.settings('{t}'))"); shot('set-'+t); g.click('dialog .closer')
+    g.click('.rail .tile >> nth=0'); g.wait_for_timeout(300); g.click('.tabs >> text=Routines'); g.click('[aria-label="Edit Morning brief"]'); shot('routine-edit'); g.click('dialog >> text=On change'); shot('routine-watch'); g.click('dialog >> text=Cancel'); g.click('.tabs >> text=Chat')
+    g.click('.rail .tile >> nth=1',button='right'); shot('menu'); g.keyboard.press('Escape'); ok(g.locator('.panel').count()==0,'no side')
+    g.evaluate("import('/lib.js').then(l=>l.api('config',{set:{theme:'light'}}))"); g.wait_for_timeout(500); shot('light'); g.set_viewport_size({'width':700,'height':640}); shot('small'); g.set_viewport_size({'width':1360,'height':860})
+    g.reload(); g.wait_for_selector('.msg'); ok('nice one' in g.inner_text('.log'),'still there after reload')
+    raw=''.join(open(os.path.join(r,f),errors='ignore').read() for r,_,fs in os.walk(D) for f in fs if f.endswith('json'))
+    ok('k-secret-123' not in raw,'key not in plain text on disk'); print('app RAM MB',int(open(f'/proc/{app.pid}/statm').read().split()[1])*4096/1e6)
+    b.close()
+finally: app.terminate(); llm.terminate()
+print('FAILED:',bad)

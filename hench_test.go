@@ -1,0 +1,552 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"image"
+	"image/png"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// fake is a stand-in for an OpenAI-style API. script decides each reply from the request.
+type fake struct {
+	mu   sync.Mutex
+	reqs []map[string]any
+	raw  []string
+	fn   func(n int, body string) (text string, calls [][2]string)
+}
+
+func (f *fake) ServeHTTP(w http.ResponseWriter, q *http.Request) {
+	b, _ := io.ReadAll(q.Body)
+	var m map[string]any
+	json.Unmarshal(b, &m)
+	f.mu.Lock()
+	f.reqs = append(f.reqs, m)
+	f.raw = append(f.raw, string(b))
+	n := len(f.reqs)
+	f.mu.Unlock()
+	text, calls := f.fn(n, string(b))
+	w.Header().Set("Content-Type", "text/event-stream")
+	put := func(v any) { x, _ := json.Marshal(v); fmt.Fprintf(w, "data: %s\n\n", x) }
+	type o = map[string]any
+	for _, part := range strings.SplitAfter(text, " ") {
+		put(o{"choices": []o{{"delta": o{"content": part}}}})
+	}
+	for i, c := range calls {
+		put(o{"choices": []o{{"delta": o{"tool_calls": []o{{"index": i, "id": fmt.Sprint("c", n, i), "function": o{"name": c[0], "arguments": c[1]}}}}}}})
+	}
+	put(o{"choices": []o{}, "usage": o{"prompt_tokens": len(b) / 4, "completion_tokens": 5}})
+	fmt.Fprint(w, "data: [DONE]\n\n")
+}
+
+func setup(t *testing.T, fn func(int, string) (string, [][2]string)) (*fake, *Bot) {
+	f := &fake{fn: fn}
+	srv := httptest.NewServer(f)
+	t.Cleanup(srv.Close)
+	compactMu.Lock() // the test before this one may still be summing up in its own store
+	S = openStore(t.TempDir())
+	compactMu.Unlock()
+	S.Cfg.Providers = []Provider{{ID: "p", Name: "Fake", Kind: "openai", URL: srv.URL, Model: "big", Cheap: "small"}}
+	S.Cfg.Default = "p"
+	b := &Bot{Name: "Bolt", Role: "Helper"}
+	addBot(b)
+	return f, b
+}
+
+func texts(chat string) string {
+	S.Lock()
+	defer S.Unlock()
+	var out []string
+	for _, m := range S.log(chat).msgs {
+		out = append(out, m.From+":"+m.Text)
+	}
+	return strings.Join(out, "\n")
+}
+
+func card(t *testing.T, chat string) Msg {
+	for i := 0; i < 200; i++ {
+		S.Lock()
+		for _, m := range S.log(chat).msgs {
+			if m.Card != nil && m.Card.State == "open" {
+				c := *m
+				S.Unlock()
+				return c
+			}
+		}
+		S.Unlock()
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("no approval card showed up:\n" + texts(chat))
+	return Msg{}
+}
+
+func say(chat, text string) {
+	closeCards(chat)
+	S.post(chat, Msg{From: "me", Text: text})
+	talk(chat, chat, text, 0)
+}
+
+func TestToolsAndFiles(t *testing.T) {
+	f, b := setup(t, func(n int, body string) (string, [][2]string) {
+		switch n {
+		case 1:
+			return "On it.", [][2]string{{"write", `{"path":"a.txt","text":"one two"}`}, {"edit", `{"path":"a.txt","old":"two","new":"three"}`}}
+		case 2:
+			return "", [][2]string{{"read", `{"path":"a.txt"}`}}
+		}
+		if !strings.Contains(body, "one three") {
+			return "BAD", nil
+		}
+		return "Done.", nil
+	})
+	say(b.ID, "make a file")
+	if got := texts(b.ID); got != "me:make a file\n"+b.ID+":On it.\n"+b.ID+":Done." {
+		t.Fatal(got)
+	}
+	if len(f.reqs) != 3 || S.Days[today()][b.ID].Calls != 3 {
+		t.Fatal("calls not counted")
+	}
+}
+
+func TestApprovals(t *testing.T) {
+	marker := ""
+	_, b := setup(t, func(n int, body string) (string, [][2]string) {
+		if n%2 == 1 {
+			return "", [][2]string{{"run", fmt.Sprintf(`{"cmd":"echo x > '%s' # git push"}`, filepath.ToSlash(marker))}}
+		}
+		if strings.Contains(body, "said no") {
+			return "ok, left it", nil
+		}
+		return "ran it", nil
+	})
+	marker = filepath.Join(t.TempDir(), "m")
+	go say(b.ID, "go")
+	c := card(t, b.ID)
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("ran before approval")
+	}
+	answerCard(b.ID, c.ID, "deny", "")
+	wait(t, func() bool { return strings.Contains(texts(b.ID), "left it") })
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("ran after a no")
+	}
+	go say(b.ID, "go again")
+	c = card(t, b.ID)
+	answerCard(b.ID, c.ID, "always", "")
+	wait(t, func() bool { return strings.Contains(texts(b.ID), "ran it") })
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal("didn't run after a yes")
+	}
+	say(b.ID, "third")                                                        // saved rule: no card this time
+	wait(t, func() bool { return strings.Count(texts(b.ID), "ran it") == 2 }) // the run before it may still be picking it up
+}
+
+func wait(t *testing.T, ok func() bool) {
+	for i := 0; i < 3000; i++ { // the first PowerShell on a slow machine takes a while
+		if ok() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("timed out")
+}
+
+func TestGuards(t *testing.T) {
+	_, b := setup(t, func(int, string) (string, [][2]string) { return "x", nil })
+	S.Cfg.Rules = []Rule{{Text: "run: git *", Do: "allow"}}
+	if !allowRule("run: git") || !allowRule("run: git status") || allowRule("run: gitx") || allowRule("run: git status; rm -rf /") || allowRule("run: git $(x)") {
+		t.Fatal("wildcard rule is too wide")
+	}
+	r := newRun(b.ID, b.ID, "chat")
+	if _, _, err := r.place("", `\\evil\share`, "Read"); err == nil {
+		t.Fatal("network path allowed")
+	}
+	if _, _, err := r.place("", filepath.Join(S.dir, "vault.json"), "Read"); err == nil {
+		t.Fatal("own data readable")
+	}
+	link := filepath.Join(S.home(b.ID), "l")
+	if err := os.Symlink(S.dir, link); err != nil {
+		t.Log("no links here:", err) // Windows needs developer mode for them
+	} else if _, _, err := r.place("", filepath.Join(link, "vault.json"), "Read"); err == nil {
+		t.Fatal("link got around the wall")
+	}
+	if _, _, err := getPublic(context.Background(), "http://127.0.0.1:1/", 10); err == nil || !strings.Contains(err.Error(), "private network") {
+		t.Fatal("reached this PC through web:", err)
+	}
+	b.Access = "auto"
+	done := make(chan string)
+	go func() { done <- r.exec("run", json.RawMessage(`{"cmd":"rm nothing"}`)) }()
+	c := card(t, b.ID) // deleting still asks in automatic mode
+	answerCard(b.ID, c.ID, "deny", "")
+	<-done
+}
+
+func TestSteering(t *testing.T) {
+	var b *Bot
+	f, b := setup(t, func(n int, body string) (string, [][2]string) {
+		if n == 1 {
+			talk(b.ID, b.ID, "make it blue", 0) // arrives while the bot is working
+			return "", [][2]string{{"read", `{"path":"."}`}}
+		}
+		if strings.Contains(body, "The user just said: make it blue") {
+			return "Blue it is.", nil
+		}
+		return "missed it", nil
+	})
+	_ = f
+	say(b.ID, "draw")
+	if !strings.Contains(texts(b.ID), "Blue it is.") {
+		t.Fatal(texts(b.ID))
+	}
+}
+
+func TestHandoff(t *testing.T) {
+	_, b := setup(t, func(n int, body string) (string, [][2]string) {
+		switch {
+		case strings.Contains(body, "You are Scout"):
+			return "It's 42.", nil
+		case strings.Contains(body, "It's 42."):
+			return "Scout says 42.", nil
+		}
+		return "", [][2]string{{"bot", `{"to":"Scout","job":"find the number"}`}}
+	})
+	s := &Bot{Name: "Scout", Role: "Research"}
+	addBot(s)
+	say(b.ID, "what's the number")
+	if !strings.Contains(texts(b.ID), "Scout says 42.") || !strings.Contains(texts(s.ID), "find the number") {
+		t.Fatal(texts(b.ID) + "\n--\n" + texts(s.ID))
+	}
+}
+
+func TestGroup(t *testing.T) {
+	f, b := setup(t, func(n int, body string) (string, [][2]string) {
+		if strings.Contains(body, "You are Scout") {
+			return "checked", nil
+		}
+		return "@Scout check this", nil
+	})
+	s := &Bot{Name: "Scout"}
+	addBot(s)
+	g := &Bot{Name: "Team", Group: true, Members: []string{b.ID, s.ID}}
+	addBot(g)
+	S.post(g.ID, Msg{From: "me", Text: "@bolt hi"})
+	talk(g.ID, b.ID, "@bolt hi", 0)
+	if got := texts(g.ID); !strings.HasSuffix(got, s.ID+":checked") || len(f.reqs) != 2 {
+		t.Fatal(got)
+	}
+}
+
+func TestCompaction(t *testing.T) {
+	f, b := setup(t, func(n int, body string) (string, [][2]string) {
+		if strings.Contains(body, "updated summary") {
+			if !strings.Contains(body, `"small"`) {
+				return "WRONG MODEL", nil
+			}
+			return "They talked about cats.", nil
+		}
+		return "ok", nil
+	})
+	for i := 0; i < 40; i++ {
+		S.post(b.ID, Msg{From: "me", Text: strings.Repeat("cats and dogs ", 80)})
+		S.post(b.ID, Msg{From: b.ID, Text: "noted"})
+	}
+	compact(b.ID, b.ID)
+	if b.Summary != "They talked about cats." {
+		t.Fatal(b.Summary)
+	}
+	say(b.ID, "hi")
+	last := f.raw[len(f.raw)-1]
+	if n := est(last); n > 6500 || !strings.Contains(last, "They talked about cats.") {
+		t.Fatal("still sending too much: ", n)
+	}
+}
+
+func TestSchedules(t *testing.T) {
+	at := func(s string) time.Time { x, _ := time.ParseInLocation("2006-01-02 15:04", s, time.Local); return x }
+	now := at("2026-12-23 10:00") // a Wednesday
+	for when, want := range map[string]string{
+		"daily 08:00": "2026-12-24 08:00", "weekdays 11:30": "2026-12-23 11:30", "mon,thu 09:30": "2026-12-24 09:30", "every 2h": "2026-12-23 12:00",
+		"every 1m": "2026-12-23 10:05", "2026-12-25 07:00": "2026-12-25 07:00", "every friday at 9:05": "2026-12-25 09:05", "watch https://x.com every 1h": "2026-12-23 11:00", "weekends 10:00": "2026-12-26 10:00",
+	} {
+		got, err := nextRun(when, now)
+		if err != nil || !got.Equal(at(want)) {
+			t.Errorf("%s: got %v %v, want %s", when, got, err, want)
+		}
+	}
+	for _, bad := range []string{"sometimes", "daily 25:00", "2020-01-01 08:00", "blursday 08:00"} {
+		if _, err := nextRun(bad, now); err == nil {
+			t.Errorf("%s should fail", bad)
+		}
+	}
+}
+
+func TestWatchCostsNothing(t *testing.T) {
+	f, b := setup(t, func(n int, body string) (string, [][2]string) {
+		if !strings.Contains(body, "new row") || strings.Contains(body, "old row") {
+			return "WRONG DATA", nil
+		}
+		return "There's a new row.", nil
+	})
+	p := filepath.Join(S.home(b.ID), "list.txt")
+	os.WriteFile(p, []byte("old row\n"), 0600)
+	r := newRun(b.ID, b.ID, "chat")
+	if out := r.exec("routine", json.RawMessage(`{"op":"save","name":"w","do":"tell me","when":"watch list.txt every 15m"}`)); !strings.HasPrefix(out, "Saved") {
+		t.Fatal(out)
+	}
+	id := S.Routines[0].ID
+	for i := 0; i < 5; i++ {
+		fire(id, "", false)
+	}
+	if len(f.reqs) != 0 || S.Routines[0].Skips != 5 {
+		t.Fatal("an unchanged file used tokens", len(f.reqs), S.Routines[0].Skips)
+	}
+	os.WriteFile(p, []byte("old row\nnew row\n"), 0600)
+	fire(id, "", false)
+	if !strings.Contains(texts(b.ID), "There's a new row.") {
+		t.Fatal(texts(b.ID))
+	}
+	done, keys := make(chan string), "/home/x/.ssh/id_rsa"
+	if runtime.GOOS == "windows" {
+		keys = "C:/Users/x/.ssh/id_rsa"
+	}
+	go func() {
+		done <- r.exec("routine", json.RawMessage(`{"op":"save","name":"z","do":"x","when":"watch `+keys+` every 15m"}`))
+	}()
+	c := card(t, b.ID) // a place with keys needs a yes first
+	answerCard(b.ID, c.ID, "deny", "")
+	if out := <-done; strings.HasPrefix(out, "Saved") {
+		t.Fatal("watched a file it had no access to")
+	}
+}
+
+func TestRestart(t *testing.T) {
+	_, b := setup(t, func(int, string) (string, [][2]string) { return "hi", nil })
+	say(b.ID, "yo")
+	S.edit(b.ID, S.log(b.ID).msgs[0].ID, func(m *Msg) { m.React = "👍" })
+	S.flush()
+	S = openStore(S.dir)
+	if got := texts(b.ID); got != "me:yo\n"+b.ID+":hi" || S.log(b.ID).msgs[0].React != "👍" || S.bot(b.ID) == nil {
+		t.Fatal(got)
+	}
+}
+
+func TestWeb(t *testing.T) {
+	S = openStore(t.TempDir())
+	S.Cfg.Providers = []Provider{{ID: "p", Kind: "openai", Key: seal("sk-secret")}}
+	port = 4000
+	h := handler(routes())
+	hit := func(method, path, host, cookie, origin string) *httptest.ResponseRecorder {
+		q := httptest.NewRequest(method, path, strings.NewReader("{}"))
+		q.Host = host
+		if cookie != "" {
+			q.AddCookie(&http.Cookie{Name: "hench", Value: cookie})
+		}
+		if origin != "" {
+			q.Header.Set("Origin", origin)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, q)
+		return w
+	}
+	ok := "127.0.0.1:4000"
+	if hit("GET", "/api/state", ok, "", "").Code != 403 || hit("GET", "/api/state", ok, "bad", "").Code != 403 {
+		t.Fatal("open without the cookie")
+	}
+	if hit("GET", "/api/state", "evil.com", S.Cfg.Token, "").Code != 403 {
+		t.Fatal("foreign host name accepted")
+	}
+	if hit("POST", "/api/stop", ok, S.Cfg.Token, "http://127.0.0.1:3000").Code != 403 {
+		t.Fatal("another local site can post")
+	}
+	w := hit("GET", "/api/state", ok, S.Cfg.Token, "")
+	if w.Code != 200 || strings.Contains(w.Body.String(), "secret") || strings.Contains(w.Body.String(), S.Cfg.Token) || strings.Contains(w.Body.String(), seal("sk-secret")) {
+		t.Fatal("state leaks a key")
+	}
+}
+
+func TestPromptSize(t *testing.T) {
+	f, b := setup(t, func(int, string) (string, [][2]string) { return "hi", nil })
+	say(b.ID, "hey")
+	ts, _ := json.Marshal(f.reqs[0]["tools"])
+	t.Logf("whole first message: ~%d tokens (tools ~%d, system ~%d)", est(f.raw[0]), est(string(ts)), est(systemPrompt(b, b.ID)))
+	if est(f.raw[0]) > 2050 { // with the screen tool, and a Mac's long folder names. Cut something before raising it again
+		t.Fatal("the base prompt grew")
+	}
+	S.Cfg.Name, S.Cfg.Devices = "Mac mini", []Device{{ID: "a", Name: "Windows PC", OS: "windows"}}
+	say(b.ID, "hey")
+	ts, _ = json.Marshal(f.reqs[1]["tools"])
+	t.Logf("with a computer linked: tools ~%d, system ~%d", est(string(ts)), est(systemPrompt(b, b.ID)))
+}
+
+func TestLateMessage(t *testing.T) {
+	var b *Bot
+	_, b = setup(t, func(n int, body string) (string, [][2]string) {
+		if n == 1 {
+			S.post(b.ID, Msg{From: "me", Text: "also blue"})
+			talk(b.ID, b.ID, "also blue", 0) // lands while the last answer is being written
+			return "Red it is.", nil
+		}
+		if strings.Contains(body, "came in while you were answering: also blue") {
+			return "And blue.", nil
+		}
+		return "lost it", nil
+	})
+	say(b.ID, "red please")
+	if !strings.HasSuffix(texts(b.ID), "And blue.") {
+		t.Fatal(texts(b.ID))
+	}
+}
+
+func TestShrink(t *testing.T) {
+	src := image.NewRGBA(image.Rect(0, 0, 3840, 2160))
+	for i := range src.Pix {
+		src.Pix[i] = byte(i * 7 / 5)
+	}
+	for i := 3; i < len(src.Pix); i += 4 {
+		src.Pix[i] = 255
+	}
+	var in bytes.Buffer
+	png.Encode(&in, src)
+	out, mt := shrink(in.Bytes(), "image/png")
+	c, _, err := image.DecodeConfig(bytes.NewReader(out))
+	if err != nil || mt != "image/jpeg" || c.Width != 1200 || c.Height != 675 {
+		t.Fatal(c, mt, err)
+	}
+	if raw, mt := shrink([]byte("not a picture"), "image/webp"); string(raw) != "not a picture" || mt != "image/webp" {
+		t.Fatal("touched a file it can't read")
+	}
+}
+
+func TestOwnInstructions(t *testing.T) {
+	_, b := setup(t, func(n int, body string) (string, [][2]string) {
+		if n == 1 {
+			return "", [][2]string{{"bot", `{"to":"Bolt","role":"Only talk about cats"}`}}
+		}
+		return "ok", nil
+	})
+	b.Access, S.Cfg.Review = "auto", false
+	go say(b.ID, "your job is cats")
+	c := card(t, b.ID) // asks even when everything else runs freely, since a web page could try this too
+	if b.About != "" {
+		t.Fatal("changed before a yes")
+	}
+	answerCard(b.ID, c.ID, "allow", "")
+	wait(t, func() bool { return strings.HasSuffix(texts(b.ID), ":ok") })
+	if b.About != "Only talk about cats" {
+		t.Fatal(b.About)
+	}
+}
+
+// A bot stays with a slow job: it hears when it's done, and a message from the user gets through at once.
+func TestWait(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses sh")
+	}
+	was := waitGap
+	waitGap = 300 * time.Millisecond
+	defer func() { waitGap = was }()
+	flag := filepath.Join(t.TempDir(), "up")
+	check := `{"doing":"Waiting for upload","check":"test -f ` + flag + ` && echo done || echo 40%"}`
+	pic, end := "", ""
+	f, b := setup(t, func(n int, body string) (string, [][2]string) {
+		switch {
+		case n == 1:
+			return "Uploading it now.", [][2]string{{"wait", check}}
+		case n == 2:
+			pic = body
+			return "It's at 40%.", [][2]string{{"wait", check}}
+		}
+		end = body
+		return "Uploaded.", nil
+	})
+	_ = f
+	sent := make(chan struct{})
+	go func() { userSent(b.ID, "upload the zip", nil, "", ""); close(sent) }()
+	<-sent
+	until := func(what string, ok func() bool) {
+		for i := 0; i < 100 && !ok(); i++ {
+			time.Sleep(100 * time.Millisecond)
+		}
+		if !ok() {
+			t.Fatal("never happened: ", what, "\n", texts(b.ID))
+		}
+	}
+	until("waiting", func() bool { rs := liveRuns(); return len(rs) == 1 && rs[0]["state"] == "Waiting for upload" })
+	time.Sleep(500 * time.Millisecond)
+	userSent(b.ID, "how far is it?", nil, "", "")
+	until("an answer while it's still busy", func() bool { return strings.Contains(texts(b.ID), "It's at 40%.") })
+	if !strings.Contains(pic, "how far is it?") || !strings.Contains(pic, "Answer that first") || !strings.Contains(pic, "isn't finished yet") {
+		t.Error("the message didn't get through:", pic[max(0, len(pic)-600):])
+	}
+	os.WriteFile(flag, nil, 0600)
+	until("the result by itself", func() bool { return strings.HasSuffix(texts(b.ID), "Uploaded.") && len(liveRuns()) == 0 })
+	if !strings.Contains(end, "It's finished.") {
+		t.Error("it didn't hear that it finished")
+	}
+	r := newRun(b.ID, b.ID, "chat")
+	for _, bad := range []string{"rm -rf /tmp/x; echo done", "nosuchcommand --now", "git push origin main"} {
+		if out, err := r.tWait(map[string]any{"check": bad, "seconds": "3"}); err == nil {
+			t.Error("took", bad, out)
+		}
+	}
+	if out, err := r.tWait(map[string]any{"check": "echo 3 of 9; false", "seconds": "1"}); err != nil || !strings.Contains(out, "Not finished yet, wait again. 3 of 9") {
+		t.Error(out, err)
+	}
+}
+
+// Sounds go to the window used last: not for a quick answer the user is looking at, and not for muted bots.
+func TestSounds(t *testing.T) {
+	_, b := setup(t, func(int, string) (string, [][2]string) { return "Hi.", nil })
+	c := make(chan []byte, 200)
+	hub.mu.Lock()
+	hub.clients[c], hub.last, hub.views[""] = "", "", view{b.ID, true}
+	hub.mu.Unlock()
+	defer func() {
+		hub.mu.Lock()
+		delete(hub.clients, c)
+		delete(hub.views, "")
+		hub.mu.Unlock()
+	}()
+	heard := func(began time.Duration, origin string, err error) string {
+		r := newRun(b.ID, b.ID, origin)
+		r.began, r.last, r.said = time.Now().Add(-began), "x", []string{"done"}
+		r.finish(err)
+		what := ""
+		for len(c) > 0 {
+			var m struct{ Type, What string }
+			json.Unmarshal(<-c, &m)
+			if m.Type == "sound" {
+				what += m.What
+			}
+		}
+		return what
+	}
+	if got := heard(time.Second, "chat", nil); got != "" {
+		t.Error("rang for a quick answer:", got)
+	}
+	if got := heard(time.Minute, "chat", nil); got != "done" {
+		t.Error("a long job:", got)
+	}
+	if got := heard(time.Minute, "bot", nil); got != "" {
+		t.Error("rang for a job between bots:", got)
+	}
+	if got := heard(time.Second, "chat", errors.New("no AI")); got != "ask" {
+		t.Error("a failure:", got)
+	}
+	b.Muted = true
+	if got := heard(time.Minute, "chat", nil); got != "" {
+		t.Error("a muted bot rang:", got)
+	}
+}

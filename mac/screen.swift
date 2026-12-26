@@ -1,0 +1,592 @@
+// The screen on a Mac: reads and presses controls, clicks, types, takes pictures. Hench starts it when a bot first needs it,
+// talks to it in lines of JSON (see Act and Seen in screen.go) and lets it go when nobody has for ten minutes.
+// Most of this comes from reach-mac.
+import Cocoa
+import ImageIO
+import UniformTypeIdentifiers
+
+struct Act: Decodable {
+    var `do`: String
+    var at, text, who, say: String?
+    var stand: Data?
+    var from, to: Int?
+    var once, light: Bool?
+    var x, y, tox, toy: Double?
+    var secs: Double?
+}
+struct Seen: Encodable {
+    var text, pic, role, name, app, window, err: String?
+    var secret, own: Bool?
+    var idle: Int?
+}
+struct Fail: Error { let msg: String; init(_ m: String) { msg = m } }
+
+func nap(_ s: Double) { Thread.sleep(forTimeInterval: s) }
+/// Which app is in front is only fresh on the main run loop.
+func onMain<T>(_ f: () throws -> T) rethrows -> T { try DispatchQueue.main.sync(execute: f) }
+
+// ---- what macOS has to allow ----
+
+let settings = "The user has to allow it once: System Settings, Privacy & Security, "
+func needHands() throws {
+    guard !AXIsProcessTrusted() else { return }
+    AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
+    throw Fail("macOS doesn't let Hench use other apps yet. " + settings + "Accessibility, switch on Hench. Then try again")
+}
+func needEyes() throws {
+    guard !CGPreflightScreenCaptureAccess() else { return }
+    CGRequestScreenCaptureAccess()
+    throw Fail("macOS doesn't let Hench see the screen yet. " + settings + "Screen & System Audio Recording, switch on Hench, and reopen Hench if it asks. Then try again")
+}
+
+// ---- apps and windows ----
+
+func apps() -> [NSRunningApplication] { onMain { NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular } } }
+func front() -> NSRunningApplication? { onMain { NSWorkspace.shared.frontmostApplication } }
+
+func app(_ name: String?) throws -> NSRunningApplication {
+    guard let n = name?.lowercased(), !n.isEmpty else {
+        if let f = front() { return f }
+        throw Fail("no app is in front")
+    }
+    let all = apps()
+    if let a = all.first(where: { $0.localizedName?.lowercased() == n }) ?? all.first(where: { $0.localizedName?.lowercased().contains(n) == true }) { return a }
+    if let a = all.first(where: { title(of: $0).lowercased().contains(n) }) { return a }
+    throw Fail("no open app called \(name!)")
+}
+
+func attr<T>(_ e: AXUIElement, _ name: String) -> T? {
+    var v: CFTypeRef?
+    return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v as? T : nil
+}
+func element(_ e: AXUIElement, _ name: String) -> AXUIElement? {
+    var v: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success, let v, CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }
+    return (v as! AXUIElement)
+}
+func tree(_ a: NSRunningApplication) -> AXUIElement {
+    let e = AXUIElementCreateApplication(a.processIdentifier)
+    AXUIElementSetMessagingTimeout(e, 2)
+    return e
+}
+func window(_ a: NSRunningApplication) -> AXUIElement? { let t = tree(a); return element(t, kAXFocusedWindowAttribute) ?? element(t, kAXMainWindowAttribute) ?? (attr(t, kAXWindowsAttribute) as [AXUIElement]?)?.first }
+func title(of a: NSRunningApplication) -> String { window(a).flatMap { attr($0, kAXTitleAttribute) as String? } ?? "" }
+func called(_ a: NSRunningApplication?) -> String {
+    guard let a else { return "the desktop" }
+    let n = a.localizedName ?? "an app", t = title(of: a)
+    return t.isEmpty || t == n ? n : "\(t.prefix(80)) (\(n))"
+}
+
+func activate(_ a: NSRunningApplication) {
+    _ = onMain { a.unhide(); return a.activate() }
+    AXUIElementSetAttributeValue(tree(a), kAXFrontmostAttribute as CFString, kCFBooleanTrue)  // activate() may be refused from the background, this isn't
+    if let w = window(a) {
+        if attr(w, kAXMinimizedAttribute) == true { AXUIElementSetAttributeValue(w, kAXMinimizedAttribute as CFString, kCFBooleanFalse) }
+        AXUIElementPerformAction(w, kAXRaiseAction as CFString)
+    }
+}
+
+@discardableResult func sh(_ path: String, _ args: [String]) -> (code: Int32, out: String) {
+    let p = Process(), pipe = Pipe()
+    p.executableURL = URL(fileURLWithPath: path)
+    p.arguments = args
+    p.standardOutput = pipe
+    p.standardError = pipe
+    p.standardInput = FileHandle.nullDevice
+    guard (try? p.run()) != nil else { return (127, "") }
+    let d = pipe.fileHandleForReading.readDataToEndOfFile()
+    p.waitUntilExit()
+    return (p.terminationStatus, String(decoding: d, as: UTF8.self))
+}
+
+func open(_ name: String) throws {
+    guard !name.isEmpty, !name.hasPrefix("-") else { throw Fail("which app?") }
+    if name.hasPrefix("https://") || name.hasPrefix("http://") { sh("/usr/bin/open", [name]); nap(1); return }
+    if sh("/usr/bin/open", ["-a", name]).code != 0 { throw Fail("there's no app called \(name) on this Mac") }
+    for _ in 0..<40 {
+        nap(0.2)
+        if let a = try? app(name), a.isFinishedLaunching { activate(a); nap(0.5); return }
+    }
+}
+
+// ---- controls ----
+
+var ids: [String: AXUIElement] = [:], next = 0
+let wanted = [kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute, kAXEnabledAttribute, kAXFocusedAttribute, kAXSelectedAttribute, kAXPositionAttribute, kAXSizeAttribute, kAXChildrenAttribute, kAXPlaceholderValueAttribute] as [String]
+let does: Set = ["button", "checkbox", "radiobutton", "popupbutton", "menubutton", "menuitem", "menubaritem", "link", "textfield", "textarea", "combobox", "slider", "incrementor", "tab", "row", "cell", "disclosuretriangle", "searchfield", "switch", "colorwell"]
+let entry: Set = ["textfield", "textarea", "combobox", "searchfield", "checkbox", "radiobutton", "slider"]
+
+struct Info {
+    var role = "", name = "", value = "", state = "", secret = false, frame = CGRect.zero, kids: [AXUIElement] = []
+}
+
+func info(_ e: AXUIElement) -> Info? {
+    var list: CFArray?
+    guard AXUIElementCopyMultipleAttributeValues(e, wanted as CFArray, [], &list) == .success, let v = list as? [Any], v.count == wanted.count else { return nil }
+    func s(_ i: Int) -> String { (v[i] as? String) ?? "" }
+    var o = Info()
+    o.role = s(0).replacingOccurrences(of: "AX", with: "").lowercased()
+    let sub = s(1)
+    if sub == "AXSearchField" { o.role = "searchfield" } else if sub == "AXSwitch" { o.role = "switch" } else if sub == "AXTabButton" { o.role = "tab" }
+    o.secret = sub == "AXSecureTextField"
+    o.name = [s(2), s(3), s(11)].first { !$0.isEmpty } ?? ""
+    let on = ["checkbox", "radiobutton", "switch"].contains(o.role)
+    if on { o.state = (v[4] as? NSNumber)?.boolValue == true ? " on" : " off" } else if !o.secret { o.value = (v[4] as? String) ?? (v[4] as? NSNumber)?.stringValue ?? "" }
+    if o.name.isEmpty, o.role == "statictext" { o.name = o.value; o.value = "" }
+    if (v[5] as? Bool) == false { o.state += " disabled" }
+    if (v[6] as? Bool) == true { o.state += " focused" }
+    if (v[7] as? Bool) == true { o.state += " selected" }
+    let p = v[8] as CFTypeRef, z = v[9] as CFTypeRef
+    if CFGetTypeID(p) == AXValueGetTypeID() { AXValueGetValue(p as! AXValue, .cgPoint, &o.frame.origin) }
+    if CFGetTypeID(z) == AXValueGetTypeID() { AXValueGetValue(z as! AXValue, .cgSize, &o.frame.size) }
+    o.kids = (v[10] as? [AXUIElement]) ?? []
+    return o
+}
+
+func words(_ s: String) -> String { let t = s.split(whereSeparator: \.isWhitespace).joined(separator: " "); return "\"" + (t.count > 60 ? t.prefix(60) + "…" : t).replacingOccurrences(of: "\"", with: "'") + "\"" }
+
+func scan(_ start: AXUIElement, _ query: String) -> [(AXUIElement, Info)] {
+    var out: [(AXUIElement, Info)] = [], seen = 0, last = ""
+    let q = query.lowercased(), stop = Date().addingTimeInterval(8)
+    func walk(_ e: AXUIElement, _ deep: Int) {
+        seen += 1
+        guard out.count < 300, seen < 6000, deep < 60, Date() < stop, let i = info(e) else { return }
+        let hits = q.isEmpty
+            ? (!i.name.isEmpty && !["window", "group", "scrollbar", "splitter", "scrollarea", "splitgroup"].contains(i.role) || entry.contains(i.role)) && !(i.role == "statictext" && i.name == last)
+            : i.name.lowercased().contains(q) || i.value.lowercased().contains(q) || i.role == q
+        if hits, i.frame.width > 0, i.frame.height > 0 { out.append((e, i)); last = i.name }
+        for k in i.kids { walk(k, deep + 1) }
+    }
+    walk(start, 0)
+    if !q.isEmpty {
+        func rank(_ i: Info) -> Int { (i.name.lowercased() == q ? 0 : 2) + (does.contains(i.role) ? 0 : 1) }
+        return out.enumerated().sorted { (rank($0.element.1), $0.offset) < (rank($1.element.1), $1.offset) }.map(\.element)
+    }
+    return out
+}
+
+/// The window to look in, plus an open menu or box that sits outside of it.
+func roots(_ a: NSRunningApplication, menus: Bool) -> [AXUIElement] {
+    let t = tree(a)
+    AXUIElementSetAttributeValue(t, "AXManualAccessibility" as CFString, kCFBooleanTrue)  // apps made with Electron only show their controls when asked
+    var r = [window(a)].compactMap { $0 }
+    if menus, let bar = element(t, kAXMenuBarAttribute) { r.append(bar) }
+    return r.isEmpty ? [t] : r
+}
+
+func find(_ a: Act) throws -> Seen {
+    try needHands()
+    let it = try app(a.at), q = (a.text ?? "").trimmingCharacters(in: .whitespaces)
+    var hits = roots(it, menus: false).flatMap { scan($0, q) }
+    if hits.isEmpty, q.isEmpty { nap(0.6); hits = roots(it, menus: false).flatMap { scan($0, q) } }  // Electron needs a moment the first time
+    if hits.isEmpty, !q.isEmpty { hits = roots(it, menus: true).suffix(1).flatMap { scan($0, q) } }
+    if ids.count > 2000 { ids = [:] }
+    var s = "In \(called(it)):\n"
+    for (n, (e, i)) in hits.enumerated() {
+        if n == 80 { s += "and \(hits.count - n) more, search with text\n"; break }
+        next += 1
+        ids["e\(next)"] = e
+        s += "e\(next) \(i.role)" + (i.name.isEmpty ? "" : " " + words(i.name)) + (i.value.isEmpty || i.value == i.name ? "" : " = " + words(i.value)) + i.state + "\n"
+    }
+    if hits.isEmpty { s += "no controls\(q.isEmpty ? "" : " like that"). Use see for what isn't a control\n" }
+    if q.isEmpty {
+        let other = apps().filter { $0 != it }.compactMap(\.localizedName)
+        if !other.isEmpty { s += "Also open: " + other.prefix(20).joined(separator: "; ") }
+    }
+    return Seen(text: s.trimmingCharacters(in: .whitespacesAndNewlines))
+}
+
+func control(_ at: String?) throws -> AXUIElement {
+    guard let id = at, !id.isEmpty else { throw Fail("at is missing: the id of a control, from find") }
+    if let e = ids[id.lowercased()] {
+        var v: CFTypeRef?
+        if AXUIElementCopyAttributeValue(e, kAXRoleAttribute as CFString, &v) == .invalidUIElement { throw Fail("\(id) is gone. Use find again") }
+        return e
+    }
+    if id.range(of: #"^e\d+$"#, options: .regularExpression) != nil { throw Fail("there's no \(id). Use find first") }
+    for r in roots(try app(nil), menus: true) { if let e = scan(r, id).first { return e.0 } }
+    throw Fail("no control called \(id)")
+}
+
+func center(_ e: AXUIElement) -> CGPoint? { info(e).flatMap { $0.frame.width > 0 ? CGPoint(x: $0.frame.midX, y: $0.frame.midY) : nil } }
+
+// ---- before anything is touched: what is it about ----
+
+func what(_ a: Act) throws -> Seen {
+    try needHands()
+    var e: AXUIElement?, it = front()
+    let all = AXUIElementCreateSystemWide()
+    AXUIElementSetMessagingTimeout(all, 2)
+    switch a.text ?? "" {
+    case "press", "set": e = try control(a.at)
+    case "close": it = try app(a.at)
+    case "type", "key": e = it.flatMap { element(tree($0), kAXFocusedUIElementAttribute) }
+    default:
+        let p = try place(a.x, a.y)
+        AXUIElementCopyElementAtPosition(all, Float(p.x), Float(p.y), &e)
+        // the window a click lands in, for apps that don't answer
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        for w in list where w[kCGWindowOwnerPID as String] as? Int != Int(getpid()) {
+            guard let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b), r.contains(p), let pid = w[kCGWindowOwnerPID as String] as? Int else { continue }
+            it = NSRunningApplication(processIdentifier: pid_t(pid)) ?? it
+            break
+        }
+    }
+    var pid: pid_t = 0
+    if let e, AXUIElementGetPid(e, &pid) == .success, let a = NSRunningApplication(processIdentifier: pid) { it = a }
+    var s = Seen(app: it?.localizedName ?? "", window: it.map(title) ?? "")
+    let path = it?.executableURL?.path ?? ""
+    s.own = it?.bundleIdentifier == "app.hench" || path.contains("/Hench.app/") || path.hasSuffix("/HenchWindow")
+    if let i = e.flatMap(info) {
+        s.role = i.role
+        s.name = i.name
+        s.secret = i.secret
+        // A click often lands on the words or picture inside a button
+        if var up = e, !does.contains(i.role) {
+            for _ in 0..<3 {
+                guard let p = element(up, kAXParentAttribute), let j = info(p) else { break }
+                if ["button", "link", "menuitem"].contains(j.role) { s.role = j.role; s.name = j.name.isEmpty ? i.name : j.name; break }
+                up = p
+            }
+        }
+    }
+    return s
+}
+
+// ---- a picture ----
+
+var shot: (x: Double, y: Double, scale: Double)?
+
+func see(_ a: Act) throws -> Seen {
+    try needEyes()
+    let it = a.at?.isEmpty == false ? try app(a.at) : front()
+    if a.at?.isEmpty == false, let it { activate(it); nap(0.3) }
+    let w = it.flatMap(window).flatMap(info)?.frame ?? .zero
+    var n: UInt32 = 0, ds = [CGDirectDisplayID](repeating: 0, count: 16)
+    CGGetActiveDisplayList(16, &ds, &n)
+    let screens = ds.prefix(Int(n)).map(CGDisplayBounds)
+    var rect = screens.max { $0.intersection(w).width * $0.intersection(w).height < $1.intersection(w).width * $1.intersection(w).height } ?? CGDisplayBounds(CGMainDisplayID())
+    if w == .zero { rect = CGDisplayBounds(CGMainDisplayID()) }
+    if a.at?.isEmpty == false, w.width > 40, w.height > 40 { rect = rect.intersection(w).integral }
+    guard rect.width > 8, rect.height > 8 else { throw Fail("there's nothing to take a picture of") }
+    onMain { floater.orderOut(nil); sign.timer?.invalidate() }
+    defer { showSign(a) }
+    let file = NSTemporaryDirectory() + "hench-\(UUID().uuidString).png"
+    defer { try? FileManager.default.removeItem(atPath: file) }
+    sh("/usr/sbin/screencapture", ["-x", "-R", "\(Int(rect.minX)),\(Int(rect.minY)),\(Int(rect.width)),\(Int(rect.height))", file])
+    let side = min(1280, max(rect.width, rect.height))
+    guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: file) as CFURL, nil),
+          let img = CGImageSourceCreateThumbnailAtIndex(src, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: side] as CFDictionary) else { throw Fail("macOS gave no picture. The screen may be locked") }
+    let data = NSMutableData()
+    guard let dst = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else { throw Fail("no picture") }
+    CGImageDestinationAddImage(dst, img, [kCGImageDestinationLossyCompressionQuality: 0.65] as CFDictionary)
+    guard CGImageDestinationFinalize(dst) else { throw Fail("no picture") }
+    shot = (Double(rect.minX), Double(rect.minY), Double(rect.width) / Double(img.width))
+    return Seen(text: "Picture \(img.width)x\(img.height). In front: \(called(front()))", pic: (data as Data).base64EncodedString())
+}
+
+func place(_ x: Double?, _ y: Double?) throws -> CGPoint {
+    guard let s = shot else { throw Fail("x and y are places in a picture, so use see first") }
+    return CGPoint(x: s.x + (x ?? 0) * s.scale, y: s.y + (y ?? 0) * s.scale)
+}
+
+// ---- mouse and keyboard ----
+
+let source = CGEventSource(stateID: .hidSystemState)
+var keysDown: Set<CGKeyCode> = [], buttonDown: CGMouseButton?
+/// So a key isn't left down when the user presses stop halfway.
+func letGo() {
+    for c in keysDown { CGEvent(keyboardEventSource: source, virtualKey: c, keyDown: false)?.post(tap: .cghidEventTap) }
+    if let b = buttonDown { mouse(b == .right ? .rightMouseUp : .leftMouseUp, cursor(), b, clicks: 1) }
+}
+func cursor() -> CGPoint { CGEvent(source: nil)?.location ?? .zero }
+
+func mouse(_ type: CGEventType, _ p: CGPoint, _ b: CGMouseButton = .left, clicks: Int64 = 0, from: CGPoint? = nil) {
+    guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: b) else { return }
+    if clicks > 0 { e.setIntegerValueField(.mouseEventClickState, value: clicks) }
+    if let f = from {  // games read how far it moved, not where it is
+        e.setIntegerValueField(.mouseEventDeltaX, value: Int64((p.x - f.x).rounded()))
+        e.setIntegerValueField(.mouseEventDeltaY, value: Int64((p.y - f.y).rounded()))
+    }
+    if type == .leftMouseDown || type == .rightMouseDown { buttonDown = b } else if type == .leftMouseUp || type == .rightMouseUp { buttonDown = nil }
+    e.post(tap: .cghidEventTap)
+}
+func glide(_ to: CGPoint, _ secs: Double, _ type: CGEventType = .mouseMoved, _ b: CGMouseButton = .left) {
+    let a = cursor(), n = max(1, Int(secs * 60))
+    var prev = a
+    for i in 1...n {
+        let t = Double(i) / Double(n), p = CGPoint(x: a.x + (to.x - a.x) * t, y: a.y + (to.y - a.y) * t)
+        mouse(type, p, b, from: prev)
+        prev = p
+        nap(secs / Double(n))
+    }
+}
+func click(_ p: CGPoint, _ b: CGMouseButton = .left, count: Int = 1) {
+    glide(p, 0.08)
+    for i in 1...count {
+        mouse(b == .right ? .rightMouseDown : .leftMouseDown, p, b, clicks: Int64(i)); nap(0.05)
+        mouse(b == .right ? .rightMouseUp : .leftMouseUp, p, b, clicks: Int64(i)); nap(0.05)
+    }
+}
+
+let codes: [String: CGKeyCode] = [
+    "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13, "e": 14, "r": 15,
+    "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "=": 24, "9": 25, "7": 26, "-": 27, "8": 28, "0": 29,
+    "]": 30, "o": 31, "u": 32, "[": 33, "i": 34, "p": 35, "enter": 36, "l": 37, "j": 38, "'": 39, "k": 40, ";": 41,
+    "\\": 42, "comma": 43, "/": 44, "n": 45, "m": 46, ".": 47, "tab": 48, "space": 49, "`": 50, "backspace": 51,
+    "escape": 53, "cmd": 55, "shift": 56, "capslock": 57, "alt": 58, "ctrl": 59, "f5": 96, "f6": 97, "f7": 98, "f3": 99,
+    "f8": 100, "f9": 101, "f11": 103, "f10": 109, "f12": 111, "home": 115, "pageup": 116, "delete": 117, "f4": 118,
+    "end": 119, "f2": 120, "pagedown": 121, "f1": 122, "left": 123, "right": 124, "down": 125, "up": 126,
+]
+let flags: [String: CGEventFlags] = ["cmd": .maskCommand, "shift": .maskShift, "alt": .maskAlternate, "ctrl": .maskControl]
+
+/// "cmd+shift+t", or plain keys held together, like "w+space" in a game. Hench already sorted out the names.
+func press(_ names: [String], _ secs: Double) throws {
+    let ks = try names.map { n -> (String, CGKeyCode) in
+        guard let c = codes[n] else { throw Fail("there's no key called \(n)") }
+        return (n, c)
+    }
+    var held: CGEventFlags = []
+    func key(_ c: CGKeyCode, _ down: Bool) {
+        let e = CGEvent(keyboardEventSource: source, virtualKey: c, keyDown: down)
+        e?.flags = held
+        if down { keysDown.insert(c) } else { keysDown.remove(c) }
+        e?.post(tap: .cghidEventTap)
+    }
+    for (n, c) in ks { if let f = flags[n] { held.insert(f) }; key(c, true) }
+    nap(min(max(secs, 0.04), 20))
+    for (n, c) in ks.reversed() { if let f = flags[n] { held.remove(f) }; key(c, false) }
+}
+
+func type(_ s: String) throws {
+    for ch in s {
+        if ch.isNewline { try press(["enter"], 0); continue }
+        if ch == "\t" { try press(["tab"], 0); continue }
+        let u = Array(String(ch).utf16)
+        for down in [true, false] {
+            let e = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down)
+            e?.flags = []
+            e?.keyboardSetUnicodeString(stringLength: u.count, unicodeString: u)
+            e?.post(tap: .cghidEventTap)
+        }
+        nap(0.008)
+    }
+}
+
+// ---- the bot next to the pointer ----
+
+// It walks to where it works on its own bit of hill. ui/stand.js drew it: one strip of 30 cells, 24 by 28, with the pointer,
+// a bit of snow and then its moves. The same thing for Windows is in screen_windows.go.
+let cellW = 24.0, cellH = 28.0, k = 2.0
+
+final class Figure: NSView {
+    var strip: CGImage?, raw: Data?, who = "", say = "", from = 2, to = 3, once = false, light = false
+    var at = CGPoint.zero, goal = CGPoint.zero  // the spot it stands by and where the mouse is, from the top left of the main screen
+    var tick = 0, on = false, seen = Date(), last = -1
+    var calm: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    let name = NSFont(name: "HenchName", size: 12) ?? .systemFont(ofSize: 11.5, weight: .semibold), read = NSFont(name: "HenchRead", size: 12) ?? .systemFont(ofSize: 11.5, weight: .medium)
+    override var isFlipped: Bool { true }
+
+    var cell: Int {
+        if at != goal { return 24 + tick / 2 % 2 }  // walking
+        if once && tick > to - from || from == 2 || to < from { return 2 + tick / 9 % 2 }
+        return from + tick % (to - from + 1)
+    }
+
+    var whoSize = NSSize.zero, saySize = NSSize.zero, tip = CGPoint.zero, body = CGRect.zero, box = CGRect.zero
+    /// Right of and below the pointer, or to the other side where the screen ends. Returns the size of it all.
+    func arrange() -> CGSize {
+        whoSize = (who as NSString).size(withAttributes: [.font: name])
+        saySize = say.isEmpty ? .zero : (say as NSString).size(withAttributes: [.font: read])
+        let b = strip == nil ? CGSize(width: 0, height: 28) : CGSize(width: cellW * k, height: cellH * k)
+        let x = CGSize(width: ceil(whoSize.width) + (say.isEmpty ? 0 : 6 + ceil(saySize.width)) + 18, height: 24)
+        let w = b.width + 4 + x.width, h = b.height
+        var n: UInt32 = 0, d: CGDirectDisplayID = 0
+        CGGetDisplaysWithPoint(goal, 1, &d, &n)
+        let screen = CGDisplayBounds(n > 0 ? d : CGMainDisplayID())
+        let left = goal.x + 14 + w > screen.maxX, above = goal.y + 16 + h > screen.maxY
+        let o = CGPoint(x: left ? -4 - w : 14, y: above ? -4 - h : 16)
+        tip = CGPoint(x: -o.x, y: -o.y)
+        body = CGRect(origin: CGPoint(x: left ? x.width + 4 : 0, y: 0), size: b)
+        box = CGRect(origin: CGPoint(x: left ? 0 : b.width + 4, y: max(0, b.height - 10 - x.height) / 2 + 4), size: x)
+        return CGSize(width: w, height: h)
+    }
+
+    func stamp(_ n: Int, _ at: CGPoint, wide: Double = cellW, top: Double = 0) {
+        guard let c = strip?.cropping(to: CGRect(x: Double(n) * cellW, y: top, width: wide, height: cellH - top)) else { return }
+        NSImage(cgImage: c, size: .zero).draw(in: CGRect(x: at.x, y: at.y, width: wide * k, height: (cellH - top) * k), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.none.rawValue])
+    }
+    func round(_ r: CGRect, _ rad: Double, _ rgb: Int) {
+        NSColor(red: Double(rgb >> 16) / 255, green: Double(rgb >> 8 & 255) / 255, blue: Double(rgb & 255) / 255, alpha: 1).setFill()
+        NSBezierPath(roundedRect: r, xRadius: rad, yRadius: rad).fill()
+    }
+
+    override func draw(_: NSRect) {
+        NSGraphicsContext.current?.imageInterpolation = .none
+        if strip != nil { stamp(cell, body.origin) }
+        round(box, 9, light ? 0xd9dce0 : 0x3d4047)
+        round(box.insetBy(dx: 1, dy: 1), 8, light ? 0xffffff : 0x26282c)
+        let ink = light ? NSColor(red: 0.11, green: 0.118, blue: 0.133, alpha: 1) : NSColor(red: 0.945, green: 0.945, blue: 0.937, alpha: 1)
+        (who as NSString).draw(at: CGPoint(x: box.minX + 9, y: box.midY - whoSize.height / 2), withAttributes: [.font: name, .foregroundColor: ink])
+        (say as NSString).draw(at: CGPoint(x: box.minX + 15 + ceil(whoSize.width), y: box.midY - saySize.height / 2), withAttributes: [.font: read, .foregroundColor: ink.withAlphaComponent(0.75)])
+        var x = 9.0
+        while strip != nil, x + k <= box.width - 9 {
+            stamp(1, CGPoint(x: box.minX + x, y: box.minY - 3 * k + 1), wide: min(cellW, floor((box.width - 9 - x) / k)), top: cellH - 4)
+            x += cellW * k
+        }
+    }
+
+    func take(_ a: Act) {
+        if raw != a.stand {
+            raw = a.stand
+            strip = a.stand.flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }.flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
+            if let s = strip, s.width != 720 || s.height != 28 { strip = nil }
+        }
+        who = String((a.who ?? "").prefix(24)); say = String((a.say ?? "").prefix(48))
+        from = a.from ?? 2; to = a.to ?? 3; once = a.once == true; light = a.light == true
+        tick = 0; seen = Date(); last = -1
+    }
+    func place() {
+        let size = arrange(), top = CGDisplayBounds(CGMainDisplayID()).height, hop = at == goal ? 0 : Double(tick % 2) * 2
+        floater.setFrame(NSRect(x: (at.x - tip.x).rounded(), y: (top - at.y + tip.y - size.height + hop).rounded(), width: ceil(size.width), height: ceil(size.height)), display: true)
+        needsDisplay = true
+        floater.orderFrontRegardless()
+    }
+    var beat = Date(), timer: Timer?
+    func run() {
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 1 / 60, repeats: true) { [self] t in
+            // it thinks between steps and stays for that. After waving it goes
+            guard on, -seen.timeIntervalSinceNow < (from == 26 ? 2 : 25) else { on = false; floater.orderOut(nil); t.invalidate(); return }
+            goal = cursor()
+            let d = hypot(goal.x - at.x, goal.y - at.y), step = max(14, d * 0.22), was = at
+            at = d > step && !calm ? CGPoint(x: at.x + (goal.x - at.x) / d * step, y: at.y + (goal.y - at.y) / d * step) : goal
+            if -beat.timeIntervalSinceNow > 0.105, !calm { beat = Date(); tick += 1 }
+            if was != at || cell != last { last = cell; place() }
+        }
+    }
+}
+var sign: Figure!, floater: NSPanel!
+
+func showSign(_ a: Act) {
+    guard a.who?.isEmpty == false else { return }
+    onMain {
+        sign.take(a)
+        sign.goal = cursor()
+        if !sign.on || sign.calm { sign.at = sign.goal }
+        sign.on = true
+        sign.place()
+        sign.run()
+    }
+}
+
+// ---- one step ----
+
+func run(_ a: Act) throws -> Seen {
+    let name = [a.at, a.text].compactMap { $0 }.first { !$0.isEmpty } ?? ""
+    switch a.do {
+    case "idle":
+        let any = CGEventType(rawValue: ~0)!
+        return Seen(idle: Int(CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: any) * 1000))
+    case "what": return try what(a)
+    case "find": showSign(a); return try find(a)
+    case "see": return try see(a)
+    case "bye":
+        onMain { if sign.on { sign.take(a); sign.place(); sign.run() } }
+        return Seen()
+    case "read":
+        try needHands()
+        let e = try control(a.at)
+        guard let i = info(e) else { throw Fail("that control doesn't answer") }
+        if i.secret { return Seen(text: "a password box") }
+        let v = (attr(e, kAXValueAttribute) as String?) ?? ""
+        return Seen(text: "\(i.role) \(i.name)\n\(v.prefix(6000))\(i.state)".trimmingCharacters(in: .whitespacesAndNewlines))
+    default: try needHands()
+    }
+    switch a.do {
+    case "open": try open(name)
+    case "focus": activate(try app(name))
+    case "close":
+        guard let w = window(try app(name)), let b = element(w, kAXCloseButtonAttribute) else { throw Fail("that window has no close button") }
+        AXUIElementPerformAction(b, kAXPressAction as CFString)
+    case "press":
+        let e = try control(a.at), p = center(e)
+        showSign(a)
+        let r = AXUIElementPerformAction(e, kAXPressAction as CFString)
+        if r != .success, r != .cannotComplete {  // cannotComplete: it opened a box and is waiting for that
+            guard let p else { throw Fail("that control can't be pressed") }
+            click(p)
+        }
+    case "set":
+        let e = try control(a.at), p = center(e)
+        showSign(a)
+        AXUIElementSetAttributeValue(e, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        AXUIElementSetAttributeValue(e, kAXValueAttribute as CFString, (a.text ?? "") as CFString)
+        nap(0.1)
+        if (attr(e, kAXValueAttribute) as String?) != a.text {  // web pages and some apps only take real typing
+            if let p { click(p) }
+            try press(["cmd", "a"], 0)
+            nap(0.05)
+            try type(a.text ?? "")
+        }
+    case "type":
+        showSign(a)
+        try type(a.text ?? "")
+    case "key":
+        showSign(a)
+        for c in (a.text ?? "").split(separator: ",") { try press(c.split(separator: "+").map(String.init), a.secs ?? 0); nap(0.04) }
+    case "scroll":
+        if (a.x ?? 0) != 0 || (a.y ?? 0) != 0 { glide(try place(a.x, a.y), 0.08) }
+        showSign(a)
+        let (y, x): (Int32, Int32) = ["up": (6, 0), "left": (0, 6), "right": (0, -6)][a.text ?? ""] ?? (-6, 0)
+        CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 2, wheel1: y, wheel2: x, wheel3: 0)?.post(tap: .cghidEventTap)
+    case "move", "click", "double", "right", "drag":
+        let p = try place(a.x, a.y)
+        showSign(a)
+        switch a.do {
+        case "move": glide(p, 0.1)
+        case "click": click(p)
+        case "double": click(p, count: 2)
+        case "right": click(p, .right)
+        default:
+            let to = try place(a.tox, a.toy), b: CGMouseButton = a.text == "right" ? .right : .left
+            glide(p, 0.08)
+            mouse(b == .right ? .rightMouseDown : .leftMouseDown, p, b, clicks: 1); nap(0.05)
+            glide(to, 0.4, b == .right ? .rightMouseDragged : .leftMouseDragged, b); nap(0.05)
+            mouse(b == .right ? .rightMouseUp : .leftMouseUp, to, b, clicks: 1)
+        }
+    default: throw Fail("this Hench can't do that yet: \(a.do)")
+    }
+    nap(0.25)
+    return Seen(text: "ok. In front: \(called(front()))")
+}
+
+let nsapp = NSApplication.shared
+nsapp.setActivationPolicy(.accessory)
+for f in ["name", "sans"] { CTFontManagerRegisterFontsForURL(URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("../Resources/\(f).ttf").standardizedFileURL as CFURL, .process, nil) }
+sign = Figure()
+floater = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+floater.contentView = sign
+floater.isOpaque = false
+floater.backgroundColor = .clear
+floater.level = .screenSaver
+floater.ignoresMouseEvents = true
+floater.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+
+signal(SIGTERM, SIG_IGN)
+let stop = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+stop.setEventHandler { letGo(); exit(0) }
+stop.resume()
+
+setvbuf(stdout, nil, _IOLBF, 0)
+Thread.detachNewThread {
+    while let line = readLine() {
+        autoreleasepool {
+            var s = Seen()
+            do { s = try run(try JSONDecoder().decode(Act.self, from: Data(line.utf8))) } catch { s = Seen(err: (error as? Fail)?.msg ?? "\(error)") }
+            print(String(decoding: (try? JSONEncoder().encode(s)) ?? Data("{}".utf8), as: UTF8.self))
+        }
+    }
+    exit(0)
+}
+nsapp.run()
