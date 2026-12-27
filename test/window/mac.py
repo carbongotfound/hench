@@ -20,7 +20,7 @@ if len(sys.argv)>1:
     print(json.dumps({{'hands':on('hands'),'eyes':on('eyes')}})); sys.exit()
 eyes=on('eyes')
 for l in sys.stdin:
-    d=json.loads(l)['do']; d=='see' and eyes and time.sleep(7); d=='peek' and open({D!r}+'peeks','a').write('x'); need={{'see':None if eyes else 'eyes','peek':None,'idle':None}}.get(d,None if on('hands') else 'hands')
+    q=json.loads(l); d=q['do']; d=='peek' and open({D!r}+'side','w').write(str(q.get('x',0))); d=='see' and eyes and time.sleep(14); d=='peek' and open({D!r}+'peeks','a').write('x'); need={{'see':None if eyes else 'eyes','peek':None,'idle':None}}.get(d,None if on('hands') else 'hands')
     print(json.dumps({{'text':'no','need':need}} if need else {{'text':'Picture 1000x620','pic':{pic!r},'pid':7}} if d=='see' else {{'pic':{pic!r},'px':.42,'py':.55}} if d=='peek' else {{'text':'ok','idle':99999,'pid':7}}),flush=True)
 '''); os.chmod(D+'hand',0o755); return D
 llm=subprocess.Popen([sys.executable,HERE+'/llm.py']); apps=[]
@@ -46,7 +46,12 @@ try:
     m.wait_for_selector('.glass img'); s=m.evaluate("import('/lib.js').then(l=>l.api('watch',(([chat,id])=>({chat,id}))(document.querySelector('.eye').dataset.key.split('|'))))"); cut=[]
     for x,y in ((0,0),(1,0),(0,1),(1,1)): m.unroute('**/api/watch'); m.route('**/api/watch',lambda r,_,x=x,y=y:r.fulfill(json={**s,'x':x,'y':y})); m.wait_for_timeout(1300); cut+=m.evaluate(SLICED)
     m.unroute('**/api/watch'); ok(not cut,f'and the bot stays whole in every corner of the picture {cut}')
-    m.wait_for_selector('.pic img',timeout=15000); m.wait_for_selector('text=The shopping list is in Notes'); m.wait_for_timeout(700); shot('4-done'); ok(m.locator('.eye').count()==0,'and it goes when the job is done'); ok(m.locator('.card.open').count()==0 and 'Switched on' in m.inner_text('.card.mac'),'went on without anyone saying go, and showed the picture')
-    api(m,'config',{'set':{'theme':'light'}}); m.wait_for_timeout(400); shot('5-light'); m.fill('.comp textarea','put my shopping list in notes on my macbook'); m.press('.comp textarea','Enter'); m.wait_for_selector('.glass img',timeout=9000); m.wait_for_timeout(900); shot('7-light'); m.click('.eye .btn:text-is("Stop")'); m.wait_for_function("()=>!document.querySelector('.eye, .busy')",timeout=4000); ok(True,'Stop stops the bot'); b.close()
+    m.wait_for_selector('.pic img',timeout=24000); m.wait_for_selector('text=The shopping list is in Notes'); m.wait_for_timeout(700); shot('4-done'); ok(m.locator('.eye').count()==0,'and it goes when the job is done'); ok(m.locator('.card.open').count()==0 and 'Switched on' in m.inner_text('.card.mac'),'went on without anyone saying go, and showed the picture')
+    api(m,'config',{'set':{'theme':'light'}}); m.wait_for_timeout(400); shot('5-light'); m.fill('.comp textarea','put my shopping list in notes on my macbook'); m.press('.comp textarea','Enter'); m.wait_for_selector('.glass img',timeout=9000); m.wait_for_timeout(900); shot('7-light'); cut=[]
+    m.click('.eye .btn:text-is("Full screen")'); m.wait_for_selector('.wide .glass img'); m.wait_for_timeout(1400); v=m.viewport_size; q=m.locator('.wide').bounding_box(); i=m.locator('.wide .glass img').bounding_box(); shot('8-full')
+    ok((q['x'],q['y'],q['width'],q['height'])==(0,0,v['width'],v['height']) and i['x']>=0 and i['y']>=50 and i['y']+i['height']<=v['height']+1 and (i['width']>v['width']-2 or i['height']>v['height']-58),f'full screen: as big as it gets {i}')
+    for x,y in ((0,0),(1,1)): m.unroute('**/api/watch'); m.route('**/api/watch',lambda r,_,x=x,y=y:r.fulfill(json={**s,'x':x,'y':y})); m.wait_for_timeout(1300); cut+=m.evaluate(SLICED)
+    m.unroute('**/api/watch'); m.wait_for_timeout(1200); ok(int(open(air+'side').read())==2000,'with a sharper picture'); m.keyboard.press('Escape'); m.wait_for_selector('.wide',state='detached'); m.wait_for_timeout(1300); ok(m.locator('.eye .glass img').count()==1 and int(open(air+'side').read())==0,'Esc leaves it, the bot goes on, and the picture is small again')
+    ok(not cut,f'and the bot is whole in there too {cut}'); m.click('.eye .btn:text-is("Stop")'); m.wait_for_function("()=>!document.querySelector('.eye, .busy')",timeout=4000); ok(True,'Stop stops the bot'); b.close()
 finally: [x.terminate() for x in apps]; llm.terminate()
 print('FAILED:',bad)

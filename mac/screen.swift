@@ -405,7 +405,7 @@ func peek(_ a: Act) throws -> Seen {
         defer { try? FileManager.default.removeItem(atPath: file) }
         sh("/usr/sbin/screencapture", ["-x", "-o", "-t", "jpg", "-l", "\(id)", file])
         let p = cursor()
-        return Seen(pic: try jpeg(file, min(1000, max(r.width, r.height)), 0.55).0, px: (p.x - r.minX) / r.width, py: (p.y - r.minY) / r.height, wins: wins)
+        return Seen(pic: try jpeg(file, (a.x ?? 0) > 1000 ? a.x! : min(1000, max(r.width, r.height)), 0.55).0, px: (p.x - r.minX) / r.width, py: (p.y - r.minY) / r.height, wins: wins)
     }
     return Seen()
 }

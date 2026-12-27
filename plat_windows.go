@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -179,6 +180,7 @@ var (
 	pGetPlacement  = user32.NewProc("GetWindowPlacement")
 	pSetPlacement  = user32.NewProc("SetWindowPlacement")
 	pSetLong       = user32.NewProc("SetWindowLongPtrW")
+	pGetLong       = user32.NewProc("GetWindowLongPtrW")
 	pCallProc      = user32.NewProc("CallWindowProcW")
 	pSetPos        = user32.NewProc("SetWindowPos")
 	pPost          = user32.NewProc("PostMessageW")
@@ -463,7 +465,7 @@ func window(url string) {
 			time.Sleep(2 * time.Second)
 			var n placement
 			n.length = uint32(unsafe.Sizeof(n))
-			if r, _, _ := pGetPlacement.Call(h, uintptr(unsafe.Pointer(&n))); r != 0 && n != last {
+			if r, _, _ := pGetPlacement.Call(h, uintptr(unsafe.Pointer(&n))); r != 0 && n != last && !whole.Load() {
 				last = n
 				writePlace(file, n)
 			}
@@ -478,6 +480,10 @@ type rect struct{ left, top, right, bottom int32 }
 type point struct{ x, y int32 }
 
 var oldProc uintptr
+var (
+	whole  atomic.Bool // it covers the whole screen
+	before placement   // and this is where it was
+)
 
 // frame does what the title bar would. The page draws its own and asks for the real one to go once it has loaded.
 func frame(h uintptr, do string) {
@@ -488,6 +494,9 @@ func frame(h uintptr, do string) {
 			return
 		}
 		oldProc, _, _ = pSetLong.Call(h, ^uintptr(3), windows.NewCallback(func(h, msg, wp, lp uintptr) uintptr { // GWLP_WNDPROC is -4
+			if msg == 0x83 && wp != 0 && whole.Load() {
+				return 0 // all of it is the page
+			}
 			if msg == 0x83 && wp != 0 { // WM_NCCALCSIZE: keep the thin side borders, give the title bar's room to the page
 				r := (*rect)(unsafe.Pointer(lp))
 				top := r.top
@@ -517,6 +526,34 @@ func frame(h uintptr, do string) {
 		var p point
 		pCursor.Call(uintptr(unsafe.Pointer(&p)))
 		pPost.Call(h, ncDown, hit, uintptr(uint32(p.y)<<16|uint32(p.x)&0xffff))
+	case "full": // over the taskbar and all, for a video or watching a bot
+		var p placement
+		p.length = uint32(unsafe.Sizeof(p))
+		m, _, _ := pMonitorOf.Call(h, 2)
+		info := struct {
+			size       uint32
+			full, work rect
+			flags      uint32
+		}{size: 40}
+		if r, _, _ := pGetPlacement.Call(h, uintptr(unsafe.Pointer(&p))); whole.Load() || r == 0 || m == 0 {
+			return
+		}
+		pMonitorInfo.Call(m, uintptr(unsafe.Pointer(&info)))
+		before = p
+		whole.Store(true)
+		style, _, _ := pGetLong.Call(h, ^uintptr(15))
+		pSetLong.Call(h, ^uintptr(15), style&^0xCF0000) // no borders
+		f := info.full
+		pSetPos.Call(h, 0, uintptr(f.left), uintptr(f.top), uintptr(f.right-f.left), uintptr(f.bottom-f.top), 0x24)
+	case "back":
+		if !whole.Load() {
+			return
+		}
+		style, _, _ := pGetLong.Call(h, ^uintptr(15))
+		pSetLong.Call(h, ^uintptr(15), style|0xCF0000)
+		whole.Store(false)
+		pSetPlacement.Call(h, uintptr(unsafe.Pointer(&before)))
+		pSetPos.Call(h, 0, 0, 0, 0, 0, 0x27)
 	case "min":
 		pPost.Call(h, sysCommand, 0xF020, 0)
 	case "max":

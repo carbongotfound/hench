@@ -32,7 +32,7 @@ type Act struct {
 	Do   string  `json:"do"`
 	At   string  `json:"at,omitempty"`   // a control's id, or a window or app
 	Text string  `json:"text,omitempty"` // to type, set or look for, a chord, or which way to scroll
-	X    int     `json:"x,omitempty"`    // in the last picture
+	X    int     `json:"x,omitempty"`    // in the last picture. For peek: how wide its picture may be, 0 for a small one
 	Y    int     `json:"y,omitempty"`
 	ToX  int     `json:"tox,omitempty"`
 	ToY  int     `json:"toy,omitempty"`
@@ -587,7 +587,7 @@ func watch(v in) (any, error) {
 	}
 	ctx, stop := context.WithTimeout(v.ctx, 8*time.Second)
 	defer stop()
-	j := Job{Op: "screen", Act: &Act{Do: "peek", PID: e.pid}}
+	j := Job{Op: "screen", Act: &Act{Do: "peek", PID: e.pid, X: min(v.N, 2000)}}
 	var out string
 	var err error
 	if e.dev == nil {

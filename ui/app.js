@@ -469,14 +469,26 @@ function drawBusy() { busyLine(); drawEye(); stand() }
 // Watching a bot use a screen. The window asks for each picture, so none is taken when this isn't open and in sight.
 const eye = $('div', { cls: 'eye' })
 let looking = false
+// The same picture as big as it gets. It isn't inside the chat, which is drawn anew all the time.
+const wide = $('div', { cls: 'wide' })
+function widen(b, r) {
+  const out = btn('Exit full screen', () => wide.remove(), 'quiet')
+  wide.replaceChildren($('header', {}, $('span', {}, `${b.name} on ${r.screen}`), out, btn('Stop', () => api('stop', { chat: r.chat }), 'bad')), $('div', { cls: 'glass' }, $('p', {}, 'Looking…')))
+  body.append(wide)
+  wide.requestFullscreen?.().catch(() => {}) // then it fills the window, that's fine too
+  out.focus()
+}
+addEventListener('fullscreenchange', () => document.fullscreenElement || wide.remove())
+addEventListener('keydown', e => { if (e.key === 'Escape' && wide.isConnected) { e.stopPropagation(); wide.remove() } }, true) // not on to the message box, where Esc stops the bot
 function drawEye() {
   const r = runsIn(st.cur).find(r => r.screen), b = r && bot(r.bot)
-  if (!b) return eye.remove()
+  if (!b) { wide.remove(); return eye.remove() }
   const shut = !!localStorage.noWatch, key = [r.chat, r.bot, r.screen, shut].join('|')
   if (eye.dataset.key !== key) {
     eye.dataset.key = key
     const box = $('div', { cls: 'glass' }, $('p', {}, 'Looking…'))
     eye.replaceChildren($('header', {}, $('span', {}, `${b.name} on ${r.screen}`),
+      !shut && r.screen !== st.here.name && btn('Full screen', () => widen(b, r), 'quiet'), // on its own screen it would stand in the bot's way
       btn(shut ? 'Watch' : 'Hide', () => { shut ? delete localStorage.noWatch : localStorage.noWatch = '1'; drawEye() }, 'quiet'), btn('Stop', () => api('stop', { chat: r.chat }), 'bad')), ...shut ? [] : [box])
   }
   if (!eye.isConnected) log.insertBefore(eye, busy.isConnected ? busy : null)
@@ -486,22 +498,22 @@ async function look() {
   if (looking) return
   looking = true
   while (eye.isConnected && !document.hidden && !localStorage.noWatch) {
-    const t = Date.now(), key = eye.dataset.key, [chat, id] = key.split('|'), s = await api('watch', { chat, id }).catch(() => null)
+    const t = Date.now(), key = eye.dataset.key, [chat, id] = key.split('|'), s = await api('watch', { chat, id, n: wide.isConnected ? Math.round(innerWidth * devicePixelRatio) : 0 }).catch(() => null)
     if (key === eye.dataset.key && eye.isConnected) glimpse(bot(id), s)
     await new Promise(ok => setTimeout(ok, s ? Math.max(50, 500 - (Date.now() - t)) : 1500))
   }
   looking = false
 }
 function glimpse(b, s) {
-  const box = eye.querySelector('.glass')
+  const big = wide.isConnected, box = (big ? wide : eye).querySelector('.glass')
   if (!box || !b) return
   if (!s) return box.querySelector('img') || box.replaceChildren($('p', {}, "There's no window to show right now"))
-  if (!box.querySelector('img')) box.replaceChildren($('img', { alt: `The app ${b.name} is using` }), face(b))
+  if (!box.querySelector('img')) box.replaceChildren($('img', { alt: `The app ${b.name} is using`, onload: e => box.style.setProperty('--wide', e.target.naturalWidth / e.target.naturalHeight) }), face(b))
   const [img, me] = box.children, inside = s.x >= 0 && s.x <= 1 && s.y >= 0 && s.y <= 1
   img.src = 'data:image/jpeg;base64,' + s.pic
   me.className = 'av ' + mood(b)
   me.hidden = !inside
-  if (inside) me.style.cssText = `left:min(${s.x * 100}%, 100% - 54px);top:clamp(8px, ${s.y * 100}%, 100% - 48px)` // at an edge it stays whole instead of right at the pointer
+  if (inside) me.style.cssText = `left:min(${s.x * 100}%, 100% - ${big ? 86 : 54}px);top:clamp(${big ? 14 : 8}px, ${s.y * 100}%, 100% - ${big ? 80 : 48}px)` // at an edge it stays whole instead of right at the pointer
 }
 document.addEventListener('visibilitychange', () => { if (eye.isConnected) look() })
 function busyLine() {
@@ -819,6 +831,7 @@ if (window.henchWin) {
   window.henchMac || body.append($('div', { cls: 'win' }, [['min', 'Minimize'], ['max', 'Maximize'], ['x', 'Close']].map(([k, t]) => $('button', { title: t, 'aria-label': t, tabIndex: -1, onclick: () => w(k) }, icon(k)))))
   const bar = e => e.button === 0 && (e.clientY < 52 || e.target.closest('.rail')) && !e.target.closest('button, a, input, textarea, select, dialog, [popover], .bub, .card')
   addEventListener('mousedown', e => { if (e.button === 0 && e.clientY < 5 && !document.fullscreenElement) { e.preventDefault(); w('top') } else if (bar(e)) { e.preventDefault(); w(e.detail === 2 ? 'max' : 'drag') } })
+  window.henchMac || addEventListener('fullscreenchange', () => w(document.fullscreenElement ? 'full' : 'back')) // the page only fills the window by itself
   w('ready')
 }
 // The host is off. The page comes from this computer, so there's still something to say.

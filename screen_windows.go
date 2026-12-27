@@ -1083,7 +1083,7 @@ func peek(ctx context.Context, a Act) (Seen, error) {
 	go func() {
 		runtime.LockOSThread() // never unlocked: the thread goes with this, and so does what the next line did to it
 		pAware.Call(^uintptr(3))
-		s, err := peekAt(a.PID)
+		s, err := peekAt(a.PID, max(a.X, 1000))
 		out <- res{s, err}
 	}()
 	select {
@@ -1094,7 +1094,7 @@ func peek(ctx context.Context, a Act) (Seen, error) {
 	}
 }
 
-func peekAt(pid int) (Seen, error) {
+func peekAt(pid, side int) (Seen, error) {
 	ws := openWindows()
 	wins := shownWindows()
 	for _, w := range ws {
@@ -1114,7 +1114,7 @@ func peekAt(pid int) (Seen, error) {
 		}
 		full, _, freeFull := canvas(aw, ah)
 		defer freeFull()
-		k := max(1, float64(max(bw, bh))/1000)
+		k := max(1, float64(max(bw, bh))/float64(side))
 		pw, ph := int32(math.Round(float64(bw)/k)), int32(math.Round(float64(bh)/k))
 		dc, px, free := canvas(pw, ph)
 		defer free()

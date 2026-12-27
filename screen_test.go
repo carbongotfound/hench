@@ -221,9 +221,15 @@ func TestRealScreen(t *testing.T) {
 		t.Fatal("a menu opened: " + s.Text)
 	}
 	step(Act{Do: "key", Text: "esc"})
-	step(Act{Do: "click", X: c.Width / 2, Y: c.Height / 2})
-	if s := step(Act{Do: "click", X: c.Width / 2, Y: c.Height / 2}); !strings.Contains(s.Text, dead) { // the cursor is there already
-		t.Error("nothing happened, and nobody said so: " + s.Text)
+	told := false
+	for i := 0; i < 4 && !told; i++ { // the system's own popups like to get in between
+		step(Act{Do: "focus", At: app})
+		time.Sleep(time.Second)
+		step(Act{Do: "click", X: c.Width / 2, Y: c.Height / 2})
+		told = strings.Contains(step(Act{Do: "click", X: c.Width / 2, Y: c.Height / 2}).Text, dead) // the cursor is there already
+	}
+	if !told {
+		t.Error("nothing happened, and nobody said so")
 	}
 	step(Act{Do: "double", X: c.Width / 8, Y: c.Height / 2})
 	step(Act{Do: "scroll", Text: "down", X: c.Width / 2, Y: c.Height / 2})
