@@ -76,6 +76,7 @@ const order = () => {
   return [...v.filter(b => b.pinned), ...['', ...sections()].flatMap(s => rest.filter(b => (b.section || '') === s))]
 }
 export const title = b => [b.name, sub(b)].filter(Boolean).join(' · ')
+let drawnHere = ''
 export function drawRail() {
   const at = rail.querySelector('.bots')?.scrollLeft || 0, list = order(), hid = st.bots.filter(b => b.hidden)
   const tile = b => $('button', { cls: 'tile' + (b.id === st.cur ? ' on' : '') + (b.pinned ? ' big' : ''), 'data-id': b.id, 'aria-label': b.name + (b.unread ? `, ${b.unread} new` : ''), 'aria-current': b.id === st.cur && 'true',
@@ -93,6 +94,7 @@ export function drawRail() {
     hid.length > 0 && $('button', { cls: 'away-now', onclick: e => { const r = e.currentTarget.getBoundingClientRect(); menu(r.left, r.bottom, hid.map(b => ['eye', b.name, () => show(b.id)])) } }, `${hid.length} hidden`))
   const pc = mine(), away = pc.id && host().name, me = $('button', { cls: 'who-am-i', title: `${pc.name}${away ? ', on ' + away : ''}\nYour computers, right-click to rename`, 'aria-label': 'Your computers, on ' + pc.name, onclick: () => settings('devices'), oncontextmenu: e => { e.preventDefault(); renamePC() } },
     $('span', { cls: 'pc' }, icon(pc.kind || 'desktop'), away && $('i', { cls: st.lost ? 'off' : '' })), $('span', { cls: 'x' }, $('b', {}, pc.name), $('small', {}, away ? (st.lost ? 'Looking for ' : 'On ') + away : 'This computer')))
+  drawnHere = JSON.stringify([st.here, st.next]) // load() changes both without drawing
   rail.replaceChildren(flakes, box, $('div', { cls: 'booth' }, behind() && (st.here.update || st.next?.ready || !/key|Applications/.test(st.here.updateErr)) ? $('button', { cls: 'btn go upd', title: 'Install ' + ver(behind()), 'aria-label': 'Install the update', onclick: go(updateNow) }, 'Update') : /key|Applications/.test(st.here.updateErr) ? $('button', { cls: 'btn upd', title: st.here.updateErr, onclick: () => settings('updates') }, 'Can\'t update') : $('span', { cls: 'word' }, 'hench', st.here.version.includes('-beta') && $('small', {}, 'BETA')),
     $('div', { cls: 'foot' }, me, ib('search', 'Search (Ctrl+K)', () => palette()), ib('plug', 'Connect apps (Ctrl+Shift+M)', () => apps()), ib('gear', 'Settings (Ctrl+,)', () => settings()))))
   box.scrollLeft = at
@@ -115,26 +117,28 @@ const secHead = (s, bs) => { // click folds it, right-click or the dots edit it,
 const secMenu = (s, x, y) => menu(x, y, [['edit', 'Edit section', () => editSection(s)], ['x', 'Remove section', () => putIn('', st.bots.filter(b => b.section === s))]])
 export async function putIn(section, bots) { for (const b of bots) await api('bot', { id: b.id, set: { section, pinned: false } }); await load(); redraw() }
 // The version to offer: one this computer has waiting, one its main computer has waiting, or the newer one that already runs there.
-export const behind = () => [st.here.update, st.next?.ready, st.here.hostVersion].filter(v => v && oldVersion(st.here.version, v)).sort((a, b) => oldVersion(a, b) ? 1 : -1)[0] || st.next?.ready || ''
+export const behind = () => [st.here.update, mainNext(), st.here.hostVersion].filter(v => v && oldVersion(st.here.version, v)).sort((a, b) => oldVersion(a, b) ? 1 : -1)[0] || mainNext()
+// What the main computer has waiting. The page can still hold what it said before it started again, so its version decides.
+const mainNext = () => { const v = st.next?.ready || '', has = st.here.host ? st.here.hostVersion : st.here.version; return v && has && !oldVersion(has, v) ? '' : v }
 // Yes installs it on both computers: first the main one, which waits for its bots and starts again, then this one.
 export const updateNow = async () => {
   const v = behind()
   if (!v) return
   if (!st.here.host) await api('update', { do: 'now' })
   else {
-    if (!st.here.update && oldVersion(st.here.version, v)) { note('Getting the update…'); try { await api('update', { do: 'check' }) } catch (x) { if (!st.next?.ready) throw x; note(x.message) } await freshHere() }
-    if (st.here.update) localStorage.installing = v
-    if (st.next?.ready) await api('update/main', { do: 'now' })
+    if (!st.here.update && oldVersion(st.here.version, v)) { note('Getting the update…'); try { await api('update', { do: 'check' }) } catch (x) { if (!mainNext()) throw x; note(x.message) } await freshHere() }
+    if (oldVersion(st.here.version, v)) { localStorage.installing = v; waitTill = 0 } // one yes is enough, also when the download here comes later
+    if (mainNext()) await api('update/main', { do: 'now' })
   }
   await load(); await freshHere(); drawUpdate()
 }
 const nudge = $('div', { cls: 'nudge', role: 'status' })
 let waved = '' // the version whose "Installing" was closed. It still installs
 function drawUpdate() {
-  const v = behind(), going = st.here.updating || st.next?.yes || localStorage.installing === v, err = st.next?.err, why = err || st.here.updateErr
+  const v = behind(), mine = oldVersion(st.here.version, v), main = mainNext(), stuck = !main && !st.here.update && st.here.updateErr, going = st.here.updating || main && st.next?.yes || localStorage.installing === v && !stuck, err = st.next?.err, why = err || st.here.updateErr
   if (v && st.here.host && localStorage.installing === v && !st.next?.yes) { // the main computer is done, so now this one
-    if (st.next?.ready && err) { delete localStorage.installing; note(`${host().name} couldn't update: ${err}`) }
-    else if (!st.next?.ready && st.here.update && !Object.keys(st.runs).length) { delete localStorage.installing; api('update', { do: 'now' }).then(freshHere, x => note(x.message)) }
+    if (main && err) { delete localStorage.installing; note(`${host().name} couldn't update: ${err}`) }
+    else if (!main && st.here.update && !Object.keys(st.runs).length) { delete localStorage.installing; api('update', { do: 'now' }).then(freshHere, x => note(x.message)) }
   }
   if (!v || !st.config?.ready || (going ? waved : localStorage.updateLater) === v) return nudge.remove()
   const key = v + going + why + Object.values(st.runs).map(r => r.bot)
@@ -144,14 +148,14 @@ function drawUpdate() {
   const guv = $('span', { cls: 'who' }, avatar(CREW[0].avatar))
   nudge.replaceChildren(guv, going
     ? $('div', {}, $('b', {}, 'Installing Hench ' + ver(v)), $('p', {}, busy.length ? `As soon as ${busy.length > 1 ? 'the bots are' : busy[0] + ' is'} done. It starts again by itself.` : 'Back in a few seconds.'), ib('x', 'Close. It still installs', () => { waved = v; drawUpdate() }, 'shut'))
-    : $('div', {}, $('b', {}, `Hench ${ver(v)} is out`), $('p', {}, why ? 'Last try: ' + why : 'Want to install it? If a bot is busy it waits, then it starts again by itself.'),
+    : $('div', {}, $('b', {}, st.here.host && mine && !main ? `${st.here.name} still has ${ver(st.here.version)}` : st.here.host && !mine ? `${host().name} can get ${ver(v)}` : `Hench ${ver(v)} is out`),
+      $('p', {}, why ? 'Last try: ' + why : (!st.here.host ? 'Want to install it?' : mine && main ? `Want to install it on ${host().name} and ${st.here.name}?` : mine ? `${host().name} already has ${ver(v)}. Want it here too?` : `${st.here.name} already has it.`) + ' If a bot is busy it waits, then it starts again by itself.'),
       $('div', { cls: 'end' }, btn('Later', () => { localStorage.updateLater = v; drawUpdate() }, 'quiet'), btn('Install', go(updateNow), 'go'))))
   body.append(nudge)
 }
 export const freshHere = async () => {
-  const was = JSON.stringify(st.here)
   st.here = await api('here')
-  if (JSON.stringify(st.here) !== was) { drawRail(); document.dispatchEvent(new Event('fresh')) }
+  if (JSON.stringify([st.here, st.next]) !== drawnHere) { drawRail(); document.dispatchEvent(new Event('fresh')) }
   drawUpdate()
 }
 // A linked computer's window only hears its main computer's events, so it has to ask its own Hench about updates.
@@ -469,16 +473,19 @@ function drawBusy() { busyLine(); drawEye(); stand() }
 // Watching a bot use a screen. The window asks for each picture, so none is taken when this isn't open and in sight.
 const eye = $('div', { cls: 'eye' })
 let looking = false
-// The same picture as big as it gets. It isn't inside the chat, which is drawn anew all the time.
-const wide = $('div', { cls: 'wide' })
+// A click on the picture makes the same card big, over the chat. Another one, Esc or a click next to it makes it small again.
+const wide = $('div', { cls: 'wide', onclick: e => { if (e.target === wide || e.target.closest('.glass')) wide.remove() } })
 function widen(b, r) {
-  const out = btn('Exit full screen', () => wide.remove(), 'quiet')
-  wide.replaceChildren($('header', {}, $('span', {}, `${b.name} on ${r.screen}`), out, btn('Stop', () => api('stop', { chat: r.chat }), 'bad')), $('div', { cls: 'glass' }, $('p', {}, 'Looking…')))
+  const out = btn('Close', () => wide.remove(), 'quiet'), was = eye.querySelector('.glass').cloneNode(false), img = eye.querySelector('.glass img')
+  was.title = 'Click to make it small again'
+  was.style.setProperty('--wide', img.naturalWidth / img.naturalHeight || 1.6)
+  was.append($('img', { src: img.src, alt: img.alt }), face(b), pointer()) // the small one until the sharp one is there
+  was.children[1].hidden = was.children[2].hidden = true
+  wide.replaceChildren($('div', { cls: 'eye' }, $('header', {}, $('span', {}, `${b.name} on ${r.screen}`), out, btn('Stop', () => api('stop', { chat: r.chat }), 'bad')), was))
   body.append(wide)
-  wide.requestFullscreen?.().catch(() => {}) // then it fills the window, that's fine too
   out.focus()
 }
-addEventListener('fullscreenchange', () => document.fullscreenElement || wide.remove())
+const pointer = () => { const s = $('span', { cls: 'ptr' }); s.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2.5v17l4.3-4 2.8 6.3 3-1.3-2.8-6.2h6z"/></svg>'; return s }
 addEventListener('keydown', e => { if (e.key === 'Escape' && wide.isConnected) { e.stopPropagation(); wide.remove() } }, true) // not on to the message box, where Esc stops the bot
 function drawEye() {
   const r = runsIn(st.cur).find(r => r.screen), b = r && bot(r.bot)
@@ -486,9 +493,9 @@ function drawEye() {
   const shut = !!localStorage.noWatch, key = [r.chat, r.bot, r.screen, shut].join('|')
   if (eye.dataset.key !== key) {
     eye.dataset.key = key
-    const box = $('div', { cls: 'glass' }, $('p', {}, 'Looking…'))
+    wide.remove() // it was another bot or computer
+    const box = $('div', { cls: 'glass', title: 'Click to make it bigger', onclick: () => box.querySelector('img') && widen(b, r) }, $('p', {}, 'Looking…'))
     eye.replaceChildren($('header', {}, $('span', {}, `${b.name} on ${r.screen}`),
-      !shut && r.screen !== st.here.name && btn('Full screen', () => widen(b, r), 'quiet'), // on its own screen it would stand in the bot's way
       btn(shut ? 'Watch' : 'Hide', () => { shut ? delete localStorage.noWatch : localStorage.noWatch = '1'; drawEye() }, 'quiet'), btn('Stop', () => api('stop', { chat: r.chat }), 'bad')), ...shut ? [] : [box])
   }
   if (!eye.isConnected) log.insertBefore(eye, busy.isConnected ? busy : null)
@@ -508,12 +515,15 @@ function glimpse(b, s) {
   const big = wide.isConnected, box = (big ? wide : eye).querySelector('.glass')
   if (!box || !b) return
   if (!s) return box.querySelector('img') || box.replaceChildren($('p', {}, "There's no window to show right now"))
-  if (!box.querySelector('img')) box.replaceChildren($('img', { alt: `The app ${b.name} is using`, onload: e => box.style.setProperty('--wide', e.target.naturalWidth / e.target.naturalHeight) }), face(b))
-  const [img, me] = box.children, inside = s.x >= 0 && s.x <= 1 && s.y >= 0 && s.y <= 1
+  if (!box.querySelector('img')) box.replaceChildren($('img', { alt: `The app ${b.name} is using`, onload: e => box.style.setProperty('--wide', e.target.naturalWidth / e.target.naturalHeight) }), face(b), pointer())
+  const [img, me, tip] = box.children, inside = s.x >= 0 && s.x <= 1 && s.y >= 0 && s.y <= 1
   img.src = 'data:image/jpeg;base64,' + s.pic
   me.className = 'av ' + mood(b)
-  me.hidden = !inside
-  if (inside) me.style.cssText = `left:min(${s.x * 100}%, 100% - ${big ? 86 : 54}px);top:clamp(${big ? 14 : 8}px, ${s.y * 100}%, 100% - ${big ? 80 : 48}px)` // at an edge it stays whole instead of right at the pointer
+  me.hidden = tip.hidden = !inside
+  if (!inside) return
+  tip.style.cssText = `left:${s.x * 100}%;top:${s.y * 100}%`
+  const w = big ? 78 : 50, right = s.x * box.clientWidth + 16 + w > box.clientWidth // it stands next to the pointer, on the side where there's room, and stays whole
+  me.style.cssText = `left:${right ? `calc(${s.x * 100}% - ${w + 4}px)` : `calc(${s.x * 100}% + 14px)`};top:clamp(${big ? 14 : 8}px, calc(${s.y * 100}% + 10px), 100% - ${big ? 80 : 48}px)`
 }
 document.addEventListener('visibilitychange', () => { if (eye.isConnected) look() })
 function busyLine() {

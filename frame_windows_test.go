@@ -1,6 +1,7 @@
 package main
 
 import (
+	"runtime"
 	"testing"
 	"unsafe"
 
@@ -9,6 +10,8 @@ import (
 
 // The page takes over the title bar's room; the side borders stay so the window can still be resized.
 func TestFrame(t *testing.T) {
+	runtime.LockOSThread() // a window only listens to the thread that made it, on another one this waits forever
+	defer runtime.UnlockOSThread()
 	cls, _ := windows.UTF16PtrFromString("STATIC")
 	h, _, err := pCreateWindow.Call(0, uintptr(unsafe.Pointer(cls)), uintptr(unsafe.Pointer(cls)), 0x10CF0000, 50, 50, 600, 400, 0, 0, 0, 0)
 	if h == 0 {

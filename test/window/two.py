@@ -1,5 +1,5 @@
 # Two real copies: a host and a device, both through their windows.
-import subprocess,os,re,sys,threading,shutil,time
+import json,subprocess,os,re,sys,threading,shutil,time
 HERE=os.path.dirname(os.path.abspath(__file__))
 from playwright.sync_api import sync_playwright
 from common import hire
@@ -54,6 +54,20 @@ try:
     ok(did==['main'] and 'As soon as Guv is done' in w.inner_text('.nudge'),'both: the main computer first, once its bot is done %s'%did)
     S(w,'08e-installing'); w.click('.nudge .shut'); back(); ok(w.locator('.nudge').count()==0,'the popup can be closed while it waits')
     nxt.update(ready='',yes=False); runs.clear(); w.evaluate("import('/app.js').then(async m=>{await m.load();await m.freshHere()})"); w.wait_for_timeout(500); ok(did==['main','now'],'then this one, also with the popup closed %s'%did); w.unroute('**/api/state'); w.unroute('**/api/update/main'); fake.pop('version')
+    # what it says about which computer, and that one yes is enough
+    V=json.loads(w.evaluate("import('/lib.js').then(l=>l.api('here')).then(JSON.stringify)"))['hostVersion']; nxt={'ready':'','yes':False,'err':''}; runs.clear(); w.route('**/api/state',state); w.route('**/api/update/main',main); anew=lambda:(w.evaluate("import('/app.js').then(async m=>{await m.load();await m.freshHere()})"),w.wait_for_timeout(500)); pop=lambda:w.inner_text('.nudge') if w.locator('.nudge').count() else ''
+    w.evaluate("delete localStorage.updateLater; delete localStorage.installing"); did.clear(); fake.clear(); fake.update(version=V); nxt['ready']=V; anew(); ok(pop()=='' and w.locator('.upd').count()==0,'both have it already: old news about the main one is no reason to ask %r %s'%(pop(),w.locator('.upd').all_inner_texts()))
+    fake.update(version='0.0.9',update=V); nxt['ready']=''; anew(); S(w,'08f-only-here'); ok('still has 0.0.9' in pop() and 'Mac mini already has' in pop(),'only this one is behind, and it says so: %r'%pop())
+    fake.update(version='9.9.9',update='',hostVersion='0.0.9'); nxt['ready']='9.9.9'; anew(); S(w,'08g-only-main'); ok('Mac mini can get 9.9.9' in pop() and 'already has it' in pop(),'only the main one is behind: %r'%pop())
+    fake.update(version='0.0.9'); slow=[1]
+    def upd2(r):
+        do=r.request.post_data_json['do']; did.append(do)
+        if do=='check' and slow: slow.pop(); return r.fulfill(status=400,json={'error':"couldn't reach GitHub"})
+        if do=='check': fake['update']='9.9.9'
+        r.fulfill(json={'ready':fake.get('update','')})
+    w.unroute('**/api/update'); w.route('**/api/update',upd2); anew(); did.clear(); w.click('.nudge button.go'); w.wait_for_timeout(600); ok(did==['check','main'],'its own download failed, the main one goes ahead %s'%did)
+    nxt.update(ready='',yes=False); fake.update(hostVersion='9.9.9'); anew(); t=pop(); w.evaluate("window.dispatchEvent(new Event('focus'))"); w.wait_for_timeout(900); ok('Install' not in t.split() and did[-2:]==['check','now'],'then this one gets it without asking again: %r %s'%(t,did))
+    w.unroute('**/api/update'); w.route('**/api/update',upd); w.unroute('**/api/state'); w.unroute('**/api/update/main'); fake.clear(); w.evaluate("delete localStorage.installing")
     did.clear(); fake['version']='0.0.9'; fake.update(update='',updateErr='GitHub wants a key first, because the code is private'); back(); S(w,'08c-stuck'); w.click('text=Can\'t update'); S(w,'08d-page'); ok('Mac mini has version' in w.inner_text('dialog') and 'let Mac mini in' in w.inner_text('dialog'),'says why it cannot update')
     w.click('text=Check now'); w.wait_for_timeout(400); ok(w.locator('dialog >> text=Check now').count()==1,'the check button comes back after a failed check')
     w.keyboard.press('Escape'); w.unroute('**/api/here'); w.unroute('**/api/update'); back()
