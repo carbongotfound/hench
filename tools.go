@@ -369,10 +369,10 @@ func askRule(text string) bool {
 // permit decides whether an action may run, showing an approval card when a person has to. ok holds the user's own words
 // when the bot says they already agreed.
 func (r *Run) permit(title, detail, rule string, w worry, ok string, edit bool) (string, error) {
-	return r.permitAt(title, detail, rule, w, ok, edit, nil)
+	return r.permitAt(title, detail, "", rule, w, ok, edit, nil)
 }
 
-func (r *Run) permitAt(title, detail, rule string, w worry, ok string, edit bool, facts func() string) (string, error) {
+func (r *Run) permitAt(title, detail, say, rule string, w worry, ok string, edit bool, facts func() string) (string, error) {
 	S.Lock()
 	b := S.bot(r.Bot)
 	if b == nil {
@@ -430,7 +430,7 @@ func (r *Run) permitAt(title, detail, rule string, w worry, ok string, edit bool
 		rule = "" // only sending can be waved through for next time
 	}
 	ch := make(chan answer, 1)
-	m := Msg{ID: newID(), From: r.Bot, Routine: r.Routine, Card: &Card{Kind: "approve", Sort: w.kind, Title: title, Detail: detail, Warn: w.why, Rule: rule, State: "open", Edit: edit}}
+	m := Msg{ID: newID(), From: r.Bot, Routine: r.Routine, Card: &Card{Kind: "approve", Sort: w.kind, Title: title, Detail: detail, Say: say, Warn: w.why, Rule: rule, State: "open", Edit: edit}}
 	waitMu.Lock()
 	waiting[m.ID] = ch
 	waitMu.Unlock()
@@ -850,7 +850,13 @@ func (r *Run) tRun(a map[string]any) (string, error) {
 		into = "cd '" + strings.ReplaceAll(p, "'", "") + "'; "
 	}
 	w, does := weighFor(d, into+cmd)
-	does = strings.TrimPrefix(does, into)
+	if ownLock(does) {
+		return "", errors.New("what bots are allowed to do is kept in there, so that's off limits. You can read it with a plain cat. The user changes it in Settings, Permissions")
+	}
+	says := into + cmd
+	if does = strings.TrimPrefix(does, into); does != "" {
+		says = does
+	}
 	inside, on := "", argStr(a, "on")
 	S.Lock()
 	alone := level(S.bot(r.Bot)) == 2
@@ -862,7 +868,7 @@ func (r *Run) tRun(a map[string]any) (string, error) {
 		}
 	}
 	title := map[string]string{"send": "Send this", "buy": "Buy this", "delete": "Delete this for good", "danger": "This one is risky. Run it", "": "Run this"}[w.kind]
-	detail, err := r.permitAt(title+d.on()+"?", cmd, "run"+d.on()+": "+cmd, w, argStr(a, "ok"), true, func() string { return r.project(d, cmd, dir) + "\n" + inside })
+	detail, err := r.permitAt(title+d.on()+"?", cmd, plainly(says, clip(oneLine(argStr(a, "doing")), 90), onWindows(d)), "run"+d.on()+": "+cmd, w, argStr(a, "ok"), true, func() string { return r.project(d, cmd, dir) + "\n" + inside })
 	if err != nil {
 		return "", err
 	}

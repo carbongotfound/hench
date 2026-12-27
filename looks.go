@@ -13,11 +13,14 @@ import (
 
 // weighFor is weigh for a command as it will run, on this computer or on d. The second value is the part that does more than look.
 func weighFor(d *Device, cmd string) (worry, string) {
-	win := runtime.GOOS == "windows"
+	return weighIn(cmd, onWindows(d))
+}
+
+func onWindows(d *Device) bool {
 	if d != nil {
-		win = d.OS == "windows"
+		return d.OS == "windows"
 	}
-	return weighIn(cmd, win)
+	return runtime.GOOS == "windows"
 }
 
 func weighIn(cmd string, win bool) (worry, string) {
@@ -37,6 +40,7 @@ func weighIn(cmd string, win bool) (worry, string) {
 
 var (
 	ownFiles = regexp.MustCompile(`((appdata\S*|application support)[/\\]+hench)[/\\]+files\b`)
+	ownRules = regexp.MustCompile(`\b(config|bots)\.json\b`) // what bots may do is in these
 	ownPlace = regexp.MustCompile(`(appdata\S*|application support)[/\\]+hench`)
 	openKey  = regexp.MustCompile(`(?i)\.ssh[/\\][^/\\]+\.pub$`) // the half of a key that's for giving away
 )
@@ -53,13 +57,15 @@ func ownData(s string) bool {
 	return strings.Contains(s, dir) || ownPlace.MatchString(s)
 }
 
+// ownLock says whether a command could change what bots are allowed to do. Everything else in there is theirs to use, without a question.
+func ownLock(does string) bool { return ownData(does) && ownRules.MatchString(strings.ToLower(does)) }
+
 // bare takes the quotes out, and the \ in front of a space, so a path reads the same however it was written.
 func bare(s string) string { return strings.NewReplacer(`\ `, " ", `"`, "", "'", "").Replace(s) }
 
 func keepsKeys(s string) bool {
 	return (private.MatchString(s) || private.MatchString(bare(s))) && !openKey.MatchString(s)
 }
-func secret(s string) bool { return keepsKeys(s) || ownData(s) }
 
 // ---- sh, bash and zsh ----
 
@@ -88,13 +94,13 @@ func shRest(cmd string) string {
 	if !ok {
 		return cmd
 	}
-	if secret(cmd) {
+	if keepsKeys(cmd) {
 		away := false // into a folder with keys
 		for _, w := range p.cds {
-			away = away || w.moves || secret(w.s)
+			away = away || w.moves || keepsKeys(w.s)
 		}
 		for _, w := range p.opens {
-			if w.moves || secret(w.s) || away && !strings.HasPrefix(w.s, "/") && !strings.HasPrefix(w.s, "~") && !strings.HasPrefix(w.s, "$HOME") {
+			if w.moves || keepsKeys(w.s) || away && !strings.HasPrefix(w.s, "/") && !strings.HasPrefix(w.s, "~") && !strings.HasPrefix(w.s, "$HOME") {
 				return cmd
 			}
 		}
@@ -637,7 +643,7 @@ func (p *shReader) reads(t *looker, args []shWord, fed, here bool) bool {
 		}
 		if flags && len(a.s) > 1 && a.s[0] == '-' {
 			long := strings.HasPrefix(a.s, "--")
-			if t.reads && secret(a.s) && !strings.HasPrefix(a.s, "--exclude") && !strings.HasPrefix(a.s, "--include") {
+			if t.reads && keepsKeys(a.s) && !strings.HasPrefix(a.s, "--exclude") && !strings.HasPrefix(a.s, "--include") {
 				p.opens = append(p.opens, a)
 			}
 			last := a.s[len(a.s)-1:]
@@ -776,7 +782,7 @@ func psRest(cmd string) string {
 		return cmd
 	}
 	end(len(cmd))
-	if reads && secret(cmd) {
+	if reads && keepsKeys(cmd) {
 		return cmd
 	}
 	if done {

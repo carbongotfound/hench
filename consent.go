@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -77,9 +78,6 @@ func weigh(cmd string) worry {
 			all = append(all, worry{"danger", "It talks to Hench itself.", true})
 		}
 	}
-	if ownData(cmd) {
-		all = append(all, worry{"danger", "It opens Hench's own data.", true})
-	}
 	for i, s := range tells {
 		if s.re.MatchString(cmd) && !(i == len(tells)-1 && len(hosts) > 0 && local) { // posting to your own dev server isn't sending
 			all = append(all, s.worry)
@@ -98,6 +96,119 @@ func weigh(cmd string) worry {
 		}
 	}
 	return all[0]
+}
+
+var (
+	removes  = regexp.MustCompile(`(?i)` + start + `(?:rm|rmdir|rd|del|erase|ri|unlink|srm|shred|remove-item|clear-content)\s+(` + oneCmd + `)`)
+	argsSh   = regexp.MustCompile(`(?:\\.|"[^"]*"|'[^']*'|[^\s"'\\])+`)
+	argsWin  = regexp.MustCompile(`(?:"[^"]*"|'[^']*'|[^\s"'])+`)
+	gitDrops = regexp.MustCompile(`(?i)\bgit\b.*\s(clean|reset\s+--hard)\b`)
+)
+
+// plainly says what a command does in words, for the card. It goes by the command and never by what the bot says about it:
+// that comes last, marked as the bot's own.
+func plainly(does, doing string, win bool) string {
+	var out []string
+	add := func(s string) {
+		for _, x := range out {
+			if x == s {
+				return
+			}
+		}
+		out = append(out, s)
+	}
+	args, to := argsSh, ""
+	if win {
+		args = argsWin
+	}
+	if h := webAddress.FindStringSubmatch(does); h != nil {
+		to = " " + h[1]
+	}
+	if keepsKeys(does) {
+		names := []string{}
+		for _, a := range args.FindAllString(does, -1) {
+			if a = strings.Trim(bare(a), ";|&)("); keepsKeys(a) {
+				names = append(names, a)
+			}
+		}
+		add("Opens " + some(names, "a place with passwords and keys") + ".")
+	}
+	for i, s := range tells {
+		if !s.re.MatchString(does) {
+			continue
+		}
+		switch {
+		case i == 0 && to != "":
+			add("Runs code from" + to + " on this computer.")
+		case i == 0:
+			add("Runs code that the command doesn't show.")
+		case i == 1:
+			add("Changes a security setting on this computer.")
+		case i == 2:
+			add("Can wipe a whole drive.")
+		case s.kind == "delete":
+			names, sure, m := []string{}, true, removes.FindAllStringSubmatch(does, -1)
+			for _, x := range m {
+				n := len(names)
+				for _, a := range args.FindAllString(x[2], -1) {
+					if strings.HasPrefix(a, "-") || strings.Contains(a, ">") {
+						continue
+					}
+					if a = bare(a); strings.ContainsAny(a, "$`") || strings.Contains(a, "{}") {
+						sure = false
+						continue
+					}
+					names = append(names, a)
+				}
+				sure = sure && len(names) > n
+			}
+			switch {
+			case len(names) > 0 && sure:
+				add("Deletes " + some(names, "") + ".")
+			case len(names) > 0:
+				add("Deletes " + some(names, "") + ", and files it picks while it runs.")
+			case gitDrops.MatchString(does):
+				add("Throws away changes in this project that aren't committed.")
+			default:
+				add("Deletes files it picks while it runs.")
+			}
+		case s.kind == "buy":
+			add(strings.TrimSpace("Orders or pays for something"+map[bool]string{true: " on" + to}[to != ""]) + ".")
+		case strings.Contains(strings.ToLower(does), "push") && !strings.Contains(does, "curl"):
+			add("Uploads the commits of this project.")
+		case to != "":
+			add("Sends something to" + to + ".")
+		default:
+			add("Sends or publishes something online.")
+		}
+	}
+	if len(out) == 0 {
+		add("Runs a command on this computer.")
+	}
+	if doing != "" {
+		out = append(out, "\nWhat I'm doing: "+doing)
+	}
+	return strings.Join(out, " ")
+}
+
+// some lists the first few names, each cut from the front, where the least interesting part is.
+func some(names []string, none string) string {
+	if len(names) == 0 {
+		return none
+	}
+	more := ""
+	if len(names) > 3 {
+		more = fmt.Sprintf(" and %d more", len(names)-3)
+		names = names[:3]
+	}
+	out := []string{}
+	for _, n := range names {
+		if r := []rune(n); len(r) > 70 {
+			n = "…" + string(r[len(r)-69:])
+		}
+		out = append(out, n)
+	}
+	return strings.Join(out, ", ") + more
 }
 
 var parts = regexp.MustCompile(`[A-Z]?[a-z]+|[A-Z]+`)

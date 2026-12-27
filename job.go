@@ -213,6 +213,12 @@ func (j Job) run(ctx context.Context) (string, error) {
 	c.WaitDelay = 2 * time.Second
 	err := c.Run()
 	res := strings.TrimSpace(big.String())
+	S.Lock()
+	code := S.Cfg.Token
+	S.Unlock()
+	if len(code) > 8 { // opens Hench itself, and bots may read its folder
+		res = strings.ReplaceAll(res, code, "••••")
+	}
 	if ctx.Err() == context.DeadlineExceeded {
 		return res, fmt.Errorf("stopped after %d seconds", j.Secs)
 	}

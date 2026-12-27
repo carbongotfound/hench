@@ -301,7 +301,7 @@ function cardView(m) {
   const c = m.card, open = c.state === 'open', send = (what, text) => api('card', { chat: st.cur, id: m.id, do: what, text })
   if (c.kind === 'approve') {
     if (c.state === 'allowed') return $('details', { cls: 'steps' }, $('summary', {}, 'You said yes: ' + c.title.replace(/\?$/, '')), $('div', {}, $('span', { cls: 'mono', style: 'white-space:pre-wrap' }, c.detail || c.title)))
-    const vals = fields(c), boxes = {}
+    const vals = !c.say && fields(c), boxes = {}, [says, doing] = (c.say || '').split('\n')
     const form = vals && $('div', { cls: 'fields' }, Object.entries(vals).filter(([, v]) => v !== '' && v != null).sort((a, b) => rank(a) - rank(b)).map(([k, v]) => {
       const text = typeof v === 'string' ? v : JSON.stringify(v), long = text.length > 60 || text.includes('\n')
       const i = open && typeof v === 'string' ? boxes[k] = $(long ? 'textarea' : 'input', { value: v, spellcheck: false, 'aria-label': nice(k), ...(long ? { rows: Math.min(7, Math.ceil(text.length / 58) + text.split('\n').length) } : {}) }) : $('span', {}, text)
@@ -309,9 +309,10 @@ function cardView(m) {
     }))
     const value = () => { if (!vals) return c.edit ? box.value : ''; const out = { ...vals }; for (const k in boxes) out[k] = boxes[k].value; return Object.keys(boxes).some(k => out[k] !== vals[k]) ? JSON.stringify(out, null, 2) : c.detail }
     const box = form || (c.edit && open ? $('textarea', { value: c.detail, rows: Math.min(9, c.detail.split('\n').reduce((n, l) => n + Math.ceil((l.length || 1) / 52), 0)), 'aria-label': 'Edit before you allow it', spellcheck: false }) : c.detail && $('pre', { cls: /^(self|screen)$/.test(c.sort) ? 'plain' : '' }, c.detail))
-    return $('div', { cls: 'card' + (open ? ' open' : '') }, $('h3', {}, c.title), box, open && c.warn && $('div', { cls: 'w' }, c.warn),
+    return $('div', { cls: 'card' + (open ? ' open' : '') }, $('h3', {}, c.title), c.say ? $('p', { cls: 'says' }, says) : box, open && c.warn && $('div', { cls: 'w' }, c.warn), doing && $('div', { cls: 'w' }, doing),
       open ? $('div', { cls: 'row' }, btn(YES[c.sort] || 'Allow', () => send('allow', value()), 'go'), c.rule && $('button', { cls: 'btn', title: 'Never ask again for: ' + c.rule, onclick: go(() => send('always', value())) }, 'Always allow'), btn('No', () => send('deny'), 'quiet'), c.sort !== 'buy' && c.sort !== 'ask' && btn('Ask me less', () => settings('rules'), 'quiet'))
-        : $('div', { cls: 'done' }, cards[c.state]))
+        : $('div', { cls: 'done' }, cards[c.state]),
+      c.say && $('details', { cls: 'raw' }, $('summary', {}, 'Show the command'), box))
   }
   if (c.kind === 'mac') {
     const name = st.computers.find(x => x.id === (c.rule || ''))?.name || 'that Mac'

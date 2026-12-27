@@ -74,6 +74,7 @@ type Card struct {
 	Sort    string   `json:"sort,omitempty"` // for approve: send, buy, delete, danger, self, ask
 	Title   string   `json:"title"`
 	Detail  string   `json:"detail"`
+	Say     string   `json:"say,omitempty"` // what a command does, in words. The command itself is a click away
 	Warn    string   `json:"warn,omitempty"`
 	Rule    string   `json:"rule,omitempty"`
 	Options []string `json:"options,omitempty"`
