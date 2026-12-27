@@ -676,3 +676,47 @@ func TestLinkedFiles(t *testing.T) {
 		t.Fatal(out, files)
 	}
 }
+
+// "Checking the build" and then silence is worse than no message. A routine that kept quiet all along may stay quiet.
+func TestRoutineFinishesItsSentence(t *testing.T) {
+	first, last, seen := "", "", ""
+	_, b := setup(t, func(n int, body string) (string, [][2]string) {
+		if seen == "" {
+			seen = body
+			return first, [][2]string{{"run", `{"doing":"Checking the build","cmd":"echo hi"}`}}
+		}
+		return last, nil
+	})
+	run := func(when, say, end string) (out []string) {
+		first, last, seen = say, end, ""
+		before := len(S.log(b.ID).msgs)
+		S.Routines = []*Routine{{ID: "r", Bot: b.ID, Name: "Build check", Do: "check the build", When: when, Runs: []RunRec{}}}
+		fire("r", "", false)
+		for _, m := range S.log(b.ID).msgs[before:] {
+			if m.Text != "" {
+				out = append(out, m.Text)
+				if m.Routine != "Build check" {
+					t.Error("the window shows this name: ", m.Routine)
+				}
+			}
+		}
+		return
+	}
+	for _, x := range []struct{ when, say, end, want string }{
+		{"daily 08:00", "Checking the build now.", "nothing new", "Checking the build now.|nothing new"},
+		{"daily 08:00", "", "Nothing new.", ""},
+		{"daily 08:00", "", "It's still rendering.", "It's still rendering."},
+	} {
+		if got := strings.Join(run(x.when, x.say, x.end), "|"); got != x.want {
+			t.Errorf("%+v: %q", x, got)
+		}
+	}
+	run("daily 08:00", "", "x")
+	if !strings.Contains(seen, "reply with only: nothing new") || !strings.Contains(seen, "isn't finished yet") {
+		t.Error("what it's told: ", seen)
+	}
+	run("2020-01-01 08:00", "", "x") // one time only, so the user is waiting for it
+	if strings.Contains(seen, "reply with only") {
+		t.Error("a one-time routine may not stay quiet")
+	}
+}

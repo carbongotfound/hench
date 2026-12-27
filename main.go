@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-const version = "0.2.0-beta.4"
+const version = "0.2.0-beta.5"
 
 var port int
 

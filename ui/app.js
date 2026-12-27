@@ -373,10 +373,10 @@ function fileView(m, f, n) {
 const who = id => id === 'me' ? 'You' : bot(id)?.name || 'Deleted bot'
 function msgView(m, prev) {
   const g = bot(st.cur)?.group && m.from !== 'me', first = !prev || prev.from !== m.from || m.t - prev.t > 6e5 || !!m.routine !== !!prev.routine
-  const q = m.reply && st.msgs.find(x => x.id === m.reply), r = m.routine && first && st.routines.find(r => r.id === m.routine)
+  const q = m.reply && st.msgs.find(x => x.id === m.reply)
   const e = $('div', { cls: 'msg' + (m.from === 'me' ? ' me' : '') + (first ? ' first' : '') + (g ? ' ing' : ''), 'data-id': m.id },
     g && first && [face(bot(m.from)), $('div', { cls: 'who' }, who(m.from))],
-    m.routine && first && $('div', { cls: 'who' }, 'Routine: ' + (r?.name || 'deleted')),
+    m.routine && first && $('div', { cls: 'who' }, 'Routine: ' + m.routine),
     m.reply && $('span', { cls: 'quote', onclick: () => q ? jump(m.reply) : show(st.cur, m.reply) }, q ? who(q.from) + ': ' + (q.text || q.files?.[0]?.name || '') : 'An older message'),
     m.steps?.filter(s => s.bot && bot(s.bot)).map(s => $('div', {}, $('button', { cls: 'sent', title: s.what, onclick: () => show(s.bot) }, face(bot(s.bot), 'xs'), (s.ok ? 'Asked ' : 'No answer from ') + bot(s.bot).name, icon('right')))),
     own(m.steps).length > 0 && !m.text && !m.files && !m.card && $('details', { cls: 'steps', open: st.open[m.id], ontoggle: e => { st.open[m.id] = e.target.open } }, $('summary', {}, stepsLine(own(m.steps))), stepRows(m)),

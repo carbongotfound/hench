@@ -368,8 +368,8 @@ func (r *Run) sink() Sink {
 			r.mu.Lock()
 			id, steps := r.stream, r.steps
 			r.stream, r.steps = "", nil
-			if r.Origin == "routine" && strings.EqualFold(strings.Trim(t, " ."), "nothing new") {
-				r.mu.Unlock()
+			if r.Origin == "routine" && r.last == "" && strings.EqualFold(strings.Trim(t, " ."), "nothing new") {
+				r.mu.Unlock() // only when it kept quiet until now: after "Checking the build" an answer has to follow
 				hub.send(map[string]any{"type": "drop", "chat": r.Chat, "id": id})
 				return
 			}
