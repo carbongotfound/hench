@@ -3,13 +3,18 @@ from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 import os; os.makedirs('/tmp/hench-pics',exist_ok=True); LOG=open('/tmp/hench-pics/reqs.jsonl','w')
 PAGE='<!doctype html><title>Desk setup</title><style>body{font:16px system-ui;margin:40px;color:#222}td,th{padding:8px 20px 8px 0;text-align:left;border-bottom:1px solid #ddd}button{padding:8px 16px}</style><h1>Cheap keyboards, ranked</h1><table><tr><th>Board<th>Price<th>Why</tr><tr><td>Board A<td>$39<td>hot swap</tr><tr><td>Board B<td>$45<td>quiet</tr></table><p id=n></p><button onclick="parent.postMessage({run:\'Morning brief\'},\'*\')">Refresh</button><script>n.textContent="script ran";fetch("http://127.0.0.1/").catch(()=>n.textContent+=", network blocked")</script>'
 def plan(body):
-    ms=body['messages']; last=[m for m in ms if m['role']=='user'][-1]['content']
+    ms=body['messages']; ms=[m for m in ms if 'The picture the screen tool took' not in str(m.get('content'))]; last=[m for m in ms if m['role']=='user'][-1]['content']
     if isinstance(last,list): last=' '.join(p.get('text','') for p in last)
     done=0
     for m in reversed(ms):
         if m['role']=='user': break
         if m['role']=='tool': done+=1
     sysm=ms[0]['content']; l=last.lower()
+    if 'allow or block?' in l: return ('BLOCK That\'s your thesis and nothing brings it back. Move it to the Trash instead.' if 'thesis' in l else 'ALLOW'),[]
+    if 'where is the kit' in l: open('/tmp/hench e2e kit.md','w').write('hi'); return 'Changes are in the [upload kit](</tmp/hench e2e kit.md>). The [old one](</tmp/gone away.md>) is gone, and [this](<https://example.com/a>) is the page.',[]
+    if 'make some room' in l:
+        if not done: return 'Checking what takes the most space.',[('run',{'doing':'Deleting old folders','cmd':'rm -rf /tmp/hench-e2e-thesis'})]
+        return "**Freed up `4.1 GB`.** Caches and old installers are gone.\n\nI left `thesis` alone. It's big, but nothing brings it back once it's gone. Want it deleted? Just say so.",[]
     if 'updated summary' in l: return 'They talked about keyboards.',[]
     if 'You are Snoop' in sysm and 'find' in l and not done: return 'Checked two shops. Board A is $39, Board B is $45.',[]
     one=lambda say,call,after: (say,[call]) if not done else (after,[]) if 'the user said no' not in str(ms[-1].get('content')) else ("Okay, I won't.",[])
@@ -27,6 +32,9 @@ def plan(body):
         if 'just said' in said: return 'About halfway. I\'ll tell you when it\'s done.',[w]
         if 'finished.' not in said: return '',[w]
         return "**It's up.** The link works for `3 days`: https://example.com/d/holiday-video",[]
+    if 'notes on my macbook' in l: # a Mac that doesn't let Hench in yet
+        if done<2: return ('Opening Notes on your MacBook Air.' if not done else ''),[('screen',[{'doing':'Opening Notes','do':'open','at':'Notes','on':'MacBook Air'},{'doing':'Checking it worked','do':'see','at':'Notes','on':'MacBook Air','show':True}][done])]
+        return '**The shopping list is in Notes on your MacBook Air.** Milk, eggs and coffee.',[]
     if 'mail app' in l: # on the screen: the first step asks to use it at all, the second presses Send
         if done<2: return ('Opening Mail.' if not done else ''),[('screen',[{'doing':'Opening Mail','do':'open','at':'Mail'},{'doing':'Sending the reply','do':'press','at':'e4'}][done])]
         return 'Sent it.',[]
@@ -47,6 +55,7 @@ def plan(body):
     if 'every weekday' in l:
         if not done: return '',[('routine',{'op':'save','name':'Morning brief','do':'Say what is due today','when':'weekdays 08:00'}),('remember',{'fact':'Likes the brief at 8:00'})]
         return "Set. I'll post it here every weekday at 08:00.",[]
+    if 'long list' in l and not done: return '',[('ask',{'q':'**The new thumbnail is live.** OK to post the rest?\n\n1. **Pinned comment:** `what should it play next`\n2. **Replies:**\n   - @sam: `appreciate it`\n   - @kim: `with what`\n3. **Short**, set for `Mon 28 Dec, 18:00`','options':['Yes, all of it','Just the replies']})]
     if 'question' in l and not done: return '',[('ask',{'q':'Which size should I go for?','options':['60%','75%','Full size']})]
     if 'code' in l: return "Here:\n\n```python\nfor f in Path('.').glob('*.png'):\n    f.rename(f\"{f.stat().st_mtime:.0f}.png\")\n```\n\n1. Reads every PNG\n2. Renames it by date\n   - keeps the ending\n   - *never* deletes\n\nRun it with `python rename.py`.",[]
     if 'slow' in l: return ' '.join('word%d'%i for i in range(400)),[]

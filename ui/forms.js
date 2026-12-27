@@ -1,7 +1,7 @@
-import { $, api, go, icon, ib, btn, when, dialog, confirmBox, askText, menu, note, copy, field, seg, select, pickFile, gr, bx, ln, act, sw, sel, find } from './lib.js'
+import { ver, $, api, go, icon, ib, btn, when, dialog, confirmBox, askText, menu, note, copy, field, seg, select, pickFile, gr, bx, ln, act, sw, sel, find } from './lib.js'
 import { avatar, move, roll, COLORS, COUNT, NAMES } from './avatar.js'
 import { CREW } from './crew.js'
-import { st, bot, host, mine, safe, load, show, redraw, renamePC, face, factRow, addFact, freshHere, sections, putIn, updateNow, behind, openPage } from './app.js'
+import { st, bot, host, mine, safe, load, show, redraw, renamePC, face, factRow, addFact, botSet, freshHere, sections, putIn, updateNow, behind, openPage } from './app.js'
 import { hill, snow } from './scene.js'
 import { play } from './sound.js'
 import { tellNews } from './news.js'
@@ -129,7 +129,7 @@ const hookBox = r => {
 }
 const KEYPAGE = 'https://github.com/settings/personal-access-tokens/new?name=Hench+updates&description=Lets+Hench+download+its+own+updates&contents=read&expires_in=365'
 const gitHubRow = re => ln('GitHub key', st.here.gitKey ? 'Saved on this computer. Only used to download updates' : `The code is private, so GitHub wants proof it's you. Run gh auth login on ${st.here.host ? host().name : 'this computer'}, or paste a key`, !st.here.gitKey && btn('Get one', () => api('open', { text: KEYPAGE }), 'quiet'),
-  $('input', { cls: 'in', style: 'width:32%', type: 'password', placeholder: st.here.gitKey ? 'Paste a new one' : 'Paste it here', autocomplete: 'off', 'aria-label': 'GitHub key', onchange: go(async e => { await api('here', { set: { gitKey: e.target.value.trim() } }); note('Saved. Checking…'); try { const r = await api('update', { do: 'check' }); note(r.ready ? r.ready + ' is ready' : 'It works, and you have the newest version') } finally { await freshHere(); re() } }) }))
+  $('input', { cls: 'in', style: 'width:32%', type: 'password', placeholder: st.here.gitKey ? 'Paste a new one' : 'Paste it here', autocomplete: 'off', 'aria-label': 'GitHub key', onchange: go(async e => { await api('here', { set: { gitKey: e.target.value.trim() } }); note('Saved. Checking…'); try { const r = await api('update', { do: 'check' }); note(r.ready ? ver(r.ready) + ' is ready' : 'It works, and you have the newest version') } finally { await freshHere(); re() } }) }))
 const runsBox = r => $('div', {}, r.runs.map(x => $('div', { cls: 'item' }, $('span', { cls: 'x' }, $('b', {}, when(x.t) + (x.state && x.state !== 'ok' ? ' · ' + x.state : '')), x.note && $('small', { title: x.note }, x.note)))), r.skips > 0 && $('p', { cls: 'hint' }, `${r.skips} checks found nothing new.`))
 export function routineMenu(b, r, e) {
   const q = e.currentTarget.getBoundingClientRect()
@@ -189,7 +189,7 @@ function editProvider(p, k = {}, done) {
   }, $('h2', {}, p.id ? p.name : 'Connect ' + (k.name === 'Something else' ? 'an AI' : p.name)), field('Name', name),
     !cli && field('Address', url), !cli && field('Key', key), !cli && $('small', { cls: 'hint' }, `Stays on ${host().name}, locked with ${safe()}. `, k.keys && $('a', { href: k.keys, style: 'color:inherit', onclick: go(ev => { ev.preventDefault(); return api('open', { text: k.keys }) }) }, 'Get a key')),
     list, field('Model', model, claude ? 'Each bot can use its own. Smaller ones use up your plan slower.' : cli ? 'Empty uses whatever Codex is set to.' : ''), hint,
-    $('div', { cls: 'two' }, field('Cheap model', cheap, 'Writes the chat summaries that keep long chats small.'), !cli && p.kind === 'openai' && field('Image model', image, 'Optional. Lets bots make pictures.')),
+    $('div', { cls: 'two' }, field('Cheap model', cheap, 'Writes the chat summaries that keep long chats small, and checks risky steps with full autonomy.'), !cli && p.kind === 'openai' && field('Image model', image, 'Optional. Lets bots make pictures.')),
     e.row))
   d.style.width = '520px'
   if (!claude && (p.id || k.local)) models()
@@ -353,9 +353,37 @@ function vaultItem(k, done) {
   d.style.width = '460px'
 }
 const KEYS = [['Ctrl+K', 'Search everything'], ['Ctrl+F', 'Find in this chat'], ['Ctrl+N', 'New bot'], ['Ctrl+Shift+N', 'New group chat'], ['Ctrl+Shift+M', 'Connect apps'], ['Ctrl+1 to 9', 'Jump to a bot'], ['Alt+← / Alt+→', 'Previous or next bot'], ['Ctrl+[ / Ctrl+]', 'Back or forward'], ['Ctrl+I', 'Jump to the message box'], ['Ctrl+L', 'Quote the selected text'], ['Ctrl+Shift+,', 'Bot setup'], ['Ctrl+,', 'Settings'], ['Ctrl+/', 'This list'], ['Shift+Enter', 'New line'], ['Esc', 'Stop the bot'], ['↑ in an empty box', 'Bring back your last message'], ['Ctrl and + or −', 'Bigger or smaller']]
-const CAPS = [[100000, 'A little'], [400000, 'Normal'], [1500000, 'A lot'], [0, 'No limit']]
+// macOS's own two switches, for a bot's card and for Settings, Permissions. left: the ones that are still off.
+const macRow = (id, name, on, first, k, title, pane) => ln(title, on ? '' : `Switch on Hench under ${pane}`, on ? allOn() : btn('Open', async () => { await api('screens', { id, do: 'allow', text: k }); if (id !== st.me) note('Opened on ' + name) }, first ? 'go' : ''))
+export const macRows = (id, name, left) => [['hands', 'Click and type in apps', 'Accessibility'], ['eyes', 'Look at the screen', 'Screen & System Audio Recording']].map(([k, ...t]) => macRow(id, name, !left.includes(k), left[0] === k, k, ...t))
+// How much bots do before they ask. The Go side is permit in tools.go.
+export const LEVELS = [
+  ['Careful', 'Asks before sending, deleting for good, risky commands and buying'],
+  ['Relaxed', 'Sends by itself. Asks before deleting for good, risky commands and buying'],
+  ['Full', 'Just does it, sending too. A small AI stops what could wreck your files or your computer. You only get asked before buying, wiping a drive or letting someone into your computer'],
+]
+export const sureFree = who => confirmBox('Full autonomy?', `Then ${who} can send, delete for good and run risky commands without asking you. A small AI looks at the deleting and the risky commands first and stops what could do real harm. Nothing checks what gets sent. It can miss something, and some things can't be undone.`, 'Turn on', false)
+const allOn = () => $('span', { cls: 'yes' }, icon('check'), 'On')
+const macSays = {} // what each Mac said last, so nothing jumps when the page is drawn again
+function macs() {
+  const l = st.computers.filter(c => c.os === 'darwin')
+  if (!l.length || st.config.screen === 'off') return
+  return gr(l.length > 1 ? 'What macOS allows on your Macs' : 'What macOS allows', null, l.map(c => {
+    const box = $('div', { cls: 'bx' }), draw = () => { const v = macSays[c.id], left = v && ['hands', 'eyes'].filter(k => !v[k]); box.replaceChildren(...[l.length > 1 && $('div', { cls: 'ln' }, $('span', { cls: 'pc' }, icon(c.kind || 'desktop')), $('span', { cls: 'x' }, $('b', {}, c.name), !left?.length && $('small', {}, left ? 'Bots can use the apps on it' : v || 'Checking…')), left?.length === 0 && allOn()), left?.length ? macRows(c.id, c.name, left) : l.length < 2 && ln(c.name, left ? 'Bots can use the apps on it' : v || 'Checking…', left && allOn())].flat().filter(Boolean)) }
+    const look = async () => {
+      macSays[c.id] = c.online ? await api('screens', { id: c.id }).catch(e => e.message) : 'Not connected right now'
+      const v = macSays[c.id]
+      if (box.isConnected) { draw(); if (!(v.hands && v.eyes)) setTimeout(() => box.isConnected && look(), 2500) }
+    }
+    draw(); setTimeout(look)
+    return box
+  }), $('p', { cls: 'hint' }, 'Only you can flip these, macOS wants it that way. Once they\'re on they stay on, also after an update.'))
+}
+const CAPS = [[100000, 'Low'], [400000, 'Normal'], [1500000, 'High'], [0, 'No limit']]
 const TABS = {
-  general: ['gear', 'General', () => [
+  general: ['gear', 'General', (re, ready = st.here.update || st.next?.ready) => [
+    gr('You', null, bx(
+      ln('Your name', 'Only your bots see it', $('input', { cls: 'in', value: st.config.user, maxLength: 40, 'aria-label': 'Your name', placeholder: 'What bots call you', onchange: go(e => cfg({ user: e.target.value.trim() })) })))),
     gr('Appearance', null, bx(
       ln('Theme', '', sel('Theme', [['dark', 'Dark'], ['light', 'Light'], ['system', 'Follow system']], st.config.theme || 'dark', v => cfg({ theme: v }))),
       ln('Accent', '', sel('Accent', [['', 'Bot colour'], ['plain', 'Black and white']], st.config.accent === 'plain' ? 'plain' : '', v => cfg({ accent: v }))))),
@@ -369,8 +397,13 @@ const TABS = {
       ln('When a bot needs you', 'A question, or something to say yes to', sw('Sound when a bot needs you', !localStorage.noAskSound, on => { local('noAskSound', !on); if (on) play('ask') })))),
     gr('System', null, bx(
       ln('Notifications', "When a bot finishes or needs you, unless you're looking at that chat", sw('Notifications', st.config.notify, v => cfg({ notify: v }))),
-      ln(st.here.os === 'windows' ? 'Start with Windows' : 'Open at login', st.here.host ? 'So your bots can reach this computer without the window open' : 'So routines run without the window open', sw('Open at login', st.here.autostart, v => here({ autostart: v }))),
-      ln('How much routines may do', 'Work that runs by itself stops for the day after this. Your own chats never stop.', sel('How much routines may do', CAPS.some(c => c[0] === st.config.dayCap) ? CAPS : [...CAPS, [st.config.dayCap, 'Custom']], st.config.dayCap, v => cfg({ dayCap: +v })))))]],
+      ln(st.here.os === 'windows' ? 'Start with Windows' : 'Open at login', st.here.host ? 'So your bots can reach this computer without the window open' : 'So routines run without the window open', sw('Open at login', st.here.autostart, v => here({ autostart: v }))))),
+    gr('Application', null, bx(
+      ln('Version ' + ver(st.here.version), ready ? ver(behind()) + ' is ready' : /key/.test(st.here.updateErr) ? `GitHub won't let ${st.here.host ? host().name : 'this computer'} in yet` : st.here.updateErr ? 'Last check: ' + st.here.updateErr : 'You get asked before a new one is installed', btn(ready ? 'Install' : 'Check now', async e => { const b = e.currentTarget; b.disabled = true; try { if (ready) await updateNow(); else { b.textContent = 'Checking…'; const r = await api('update', { do: 'check' }); note(r.ready ? ver(r.ready) + ' is ready' : 'You have the newest version') } } finally { await freshHere().catch(() => {}); re() } }, ready ? 'go' : '')), (st.here.gitKey || /key/.test(st.here.updateErr)) && gitHubRow(re),
+      st.here.hostVersion && ln(host().name + ' has version ' + ver(st.here.hostVersion), 'Install updates both of them'),
+      st.config.beta && ln('Beta versions', st.config.beta === 'on' ? `From your private GitHub, for ${st.computers.length > 1 ? 'all your computers' : 'this computer'}. Switch it off and you stay on this one until the finished one is out.` : 'Off. You only get finished versions.', sw('Beta versions', st.config.beta === 'on', async v => { await cfg({ beta: v ? 'on' : 'off' }); re() })),
+      ln("Tell me what's new", 'After an update worth talking about, every few days at most', btn('Show the last one', () => tellNews(), 'quiet'), sw("Tell me what's new", !localStorage.noNews, on => local('noNews', !on))),
+      ln('Quit', st.here.host ? `Only on ${mine().name}. Your bots keep going on ${host().name}.` : 'Closing the window keeps routines running. Quitting stops them.', btn('Quit Hench', async () => { if (await confirmBox('Quit Hench?', st.here.host ? 'Bots can\'t reach this computer until you open it again.' : 'Routines stop until you open it again.', 'Quit')) await api('quit', {}) }, 'bad'))))]],
   devices: ['desktop', 'Devices', re => {
     const me = mine(), others = st.computers.filter(c => c.id !== st.me), row = c => $('div', { cls: 'ln' }, $('span', { cls: 'pc' }, icon(c.kind || 'desktop'), $('i', { cls: c.online ? '' : 'off' })), $('span', { cls: 'x' }, $('b', {}, c.name), $('small', {}, c.host ? 'Runs your bots and talks to the AI' : c.online ? 'Connected, bots can use it' : 'Last seen ' + when(c.seen))),
       !c.host && !st.here.host && ib('x', 'Remove ' + c.name, async () => { if (await confirmBox('Remove ' + c.name + '?', 'It gets cut off right away and needs a new code to come back.', 'Remove')) { await api('drop', { id: c.id }); await load(); redraw(); re() } }, 's'))
@@ -379,7 +412,7 @@ const TABS = {
         $('div', { cls: 'ln' }, $('span', { cls: 'pc' }, icon(me.kind || 'desktop')), $('span', { cls: 'x' }, $('b', {}, me.name), $('small', {}, st.here.host ? 'Connected to ' + host().name : others.length ? 'Runs your bots and talks to the AI' : 'Your bots live here')), btn('Rename', async () => { await renamePC(); re() })),
         ln('Icon', '', sel('Icon', [['mini', 'Mini'], ['laptop', 'Laptop'], ['desktop', 'Desktop']], me.kind || 'desktop', async v => { await here({ kind: v }); re() })),
         st.here.host && ln('Bots can use this computer', 'Files and commands here, with the same OK cards as always', sw('Bots can use this computer', !st.here.noBots, v => here({ noBots: !v }))),
-        st.here.host && ln('Connection', st.here.hostVersion && st.here.hostVersion !== st.here.version ? `${host().name} has version ${st.here.hostVersion}, this one has ${st.here.version}. Update both.` : 'Over Tailscale or Meshnet, encrypted', btn('Disconnect', async () => { if (await confirmBox('Disconnect from ' + host().name + '?', 'This computer goes back to its own bots. Nothing on ' + host().name + ' changes.', 'Disconnect')) { await api('leave', {}); location.reload() } }, 'bad')))),
+        st.here.host && ln('Connection', st.here.hostVersion && st.here.hostVersion !== st.here.version ? `${host().name} has version ${ver(st.here.hostVersion)}, this one has ${ver(st.here.version)}. Update both.` : 'Over Tailscale or Meshnet, encrypted', btn('Disconnect', async () => { if (await confirmBox('Disconnect from ' + host().name + '?', 'This computer goes back to its own bots. Nothing on ' + host().name + ' changes.', 'Disconnect')) { await api('leave', {}); location.reload() } }, 'bad')))),
       network(),
       others.length > 0 && gr('Your other computers', null, bx(others.map(row))),
       !st.here.host && gr('Link', null, bx(
@@ -387,21 +420,14 @@ const TABS = {
         !others.length && ln('Connect to a main computer', 'For when the bots live somewhere else, like a Mac mini that is always on.', btn('Connect', joinHost)))),
     ]
   }],
-  account: ['user', 'Account', re => [
-    gr('You', null, bx(
-      ln('Your name', 'Only your bots see it', $('input', { cls: 'in', value: st.config.user, maxLength: 40, 'aria-label': 'Your name', placeholder: 'What bots call you', onchange: go(e => cfg({ user: e.target.value.trim() })) })))),
-    gr('Hench', null, bx(ln('Quit', st.here.host ? `Only on ${mine().name}. Your bots keep going on ${host().name}.` : 'Closing the window keeps routines running. Quitting stops them.', btn('Quit Hench', async () => { if (await confirmBox('Quit Hench?', st.here.host ? 'Bots can\'t reach this computer until you open it again.' : 'Routines stop until you open it again.', 'Quit')) await api('quit', {}) }, 'bad'))))]],
-  updates: ['down', 'Updates', (re, ready = st.here.update || st.next?.ready) => gr('', null, bx(
-    ln('Version ' + st.here.version, ready ? behind() + ' is ready' : /key/.test(st.here.updateErr) ? `GitHub won't let ${st.here.host ? host().name : 'this computer'} in yet` : st.here.updateErr ? 'Last check: ' + st.here.updateErr : 'You get asked before a new one is installed', btn(ready ? 'Install' : 'Check now', async e => { const b = e.currentTarget; b.disabled = true; try { if (ready) await updateNow(); else { b.textContent = 'Checking…'; const r = await api('update', { do: 'check' }); note(r.ready ? r.ready + ' is ready' : 'You have the newest version') } } finally { await freshHere().catch(() => {}); re() } }, ready ? 'go' : '')), (st.here.gitKey || /key/.test(st.here.updateErr)) && gitHubRow(re),
-    st.here.hostVersion && ln(host().name + ' has version ' + st.here.hostVersion, 'Install updates both of them'),
-    ln("Tell me what's new", 'After an update worth talking about, every few days at most', btn('Show the last one', () => tellNews(), 'quiet'), sw("Tell me what's new", !localStorage.noNews, on => local('noNews', !on)))))],
   models: ['cpu', 'AI models', re => [
     st.config.providers.length > 0 && gr('Connected', null, bx(st.config.providers.map(p => ln(p.name, [CLAUDE.find(m => m[0] === p.model)?.[1].split(',')[0] || p.model || 'its default model', p.cheap && 'summaries by ' + p.cheap, p.image && 'pictures by ' + p.image].filter(Boolean).join(' · '), p.id === st.config.default ? $('span', { style: 'color:var(--dim)' }, 'Default') : btn('Make default', async () => { await cfg({ default: p.id }); re() }, 'quiet'), ib('edit', 'Edit', () => editProvider(p, KINDS.find(k => k.url && k.url === p.url), re), 's'))))),
     gr(st.config.providers.length ? 'Connect another' : 'Connect one', null, kindGrid(re)),
     gr('Web search', null, bx(ln('Brave Search key', 'Optional. Without it bots use DuckDuckGo, which sometimes blocks automated searches.', $('input', { cls: 'in', style: 'width:40%', type: 'password', value: st.config.searchKey, placeholder: 'Paste a key', autocomplete: 'off', 'aria-label': 'Brave Search key', onchange: go(async e => { await cfg({ searchKey: e.target.value.trim() }); note('Saved') }) }))))]],
   usage: ['gauge', 'Usage limits', () => [
     gr('Your Claude plan', null, bx(planRow('5-hour limit', '', st.plan.session), planRow('Weekly limit', '', st.plan.week)),
-      $('p', { cls: 'hint' }, st.plan.t ? `As of ${when(st.plan.t)}. Everything you do with this plan counts, not only Hench.` : st.config.providers.some(p => p.kind === 'claude-cli') ? `Shows up after a bot's next answer. Still empty? Update Claude Code on ${host().name}.` : 'Only for bots that run on Claude Code. Other AIs show it on their own website.'))]],
+      $('p', { cls: 'hint' }, st.plan.t ? `As of ${when(st.plan.t)}. Everything you do with this plan counts, not only Hench.` : st.config.providers.some(p => p.kind === 'claude-cli') ? `Shows up after a bot's next answer. Still empty? Update Claude Code on ${host().name}.` : 'Only for bots that run on Claude Code. Other AIs show it on their own website.')),
+    gr('Routines', null, bx(ln('Daily limit for routines', st.config.dayCap ? 'They use your AI plan while you\'re away. Past this they pause until tomorrow, so there\'s some left for you. Your chats don\'t count, and one-time routines always run.' : 'They use your AI plan while you\'re away, and nothing stops them.', sel('Daily limit for routines', CAPS.some(c => c[0] === st.config.dayCap) ? CAPS : [...CAPS, [st.config.dayCap, 'Custom']], st.config.dayCap, v => cfg({ dayCap: +v })))))]],
   bot: ['bot', 'Bot', re => [
     gr('Memory every bot shares', act('Add', () => addFact()), bx(st.facts.some(f => f.shared) ? st.facts.filter(f => f.shared).reverse().map(factRow) : ln('Empty so far', 'Bots save what they learn about you here.')), $('p', { cls: 'hint' }, 'What a bot learns about its own job stays with that bot: open it and pick Knows.')),
     gr('Import', null, bx(ln('Import memory from another AI', 'ChatGPT, Claude, Grok or anything else', btn('Start import', () => {
@@ -412,9 +438,14 @@ const TABS = {
     gr('Skills', null, bx(ln('Skills', st.skills.length ? `${st.skills.length} saved` : 'None yet', btn('Manage', () => { document.querySelector('.set').closest('dialog').close(); apps('mine') }))))]],
   rules: ['shield', 'Permissions', re => {
     const rules = st.config.rules, del = r => ib('x', 'Remove rule', async () => { await cfg({ rules: rules.filter(x => x !== r) }); re() }, 's')
+    const lvl = st.config.free ? 2 : st.config.review ? 0 : 1, odd = st.bots.filter(b => !b.group && !b.hidden && ['careful', 'auto', 'free'].includes(b.access))
     const add = (kind, title, hint, make) => $('button', { cls: 'ln add', onclick: go(async () => { const t = await askText(title, '', hint, 'Add'); if (t) { await cfg({ rules: [...rules, { text: make(t), do: kind }] }); re() } }) }, icon('plus'), 'Add rule')
     return [
-      gr('Approvals', null, bx(ln('Sending', st.config.review ? 'Mail, posts, uploads and pushes wait for your OK, unless you already told the bot to send it' : 'Bots send without checking with you', sel('Sending', [['1', 'Ask first'], ['', 'Just send']], st.config.review ? '1' : '', async v => { await cfg({ review: !!v }); re() })), ln('Using the screen', { on: 'Bots can see your windows, click and type in your apps', off: 'Bots can\'t see or touch your apps' }[st.config.screen] || 'Asks you once, the first time a bot wants to', sel('Using the screen', [['on', 'On'], ['', 'Ask once'], ['off', 'Off']], st.config.screen || '', async v => { await cfg({ screen: v }); re() })), ln('Buying', 'Always asks, unless you said something like "go ahead and buy it"'), ln('Deleting for good', 'Always asks. Moving to the Trash doesn\'t')), $('p', { cls: 'hint' }, 'Everything else just runs. Files a bot changes keep their old version for two weeks.')),
+      gr('Autonomy', null, bx(
+        ln('How much bots do alone', LEVELS[lvl][1], sel('How much bots do alone', LEVELS.map((l, i) => [i, l[0]]), lvl, async v => { if (+v === 2 && !await sureFree('your bots')) return re(); await cfg({ review: +v === 0, free: +v === 2 }); re() })),
+        odd.length > 0 && ln(odd.map(b => b.name).join(', ') + (odd.length > 1 ? ' have their own level' : ' has its own level'), 'Set in Bot settings, Setup', btn('Same for all', async () => { for (const b of odd) await botSet(b.id, { access: 'ask' }); re() })),
+        ln('Using the screen', { on: 'Bots can see your windows, click and type in your apps', off: 'Bots can\'t see or touch your apps' }[st.config.screen] || (lvl === 2 ? 'Goes on by itself the first time a bot needs it' : 'Asks you once, the first time a bot wants to'), sel('Using the screen', [['on', 'On'], ['', 'Ask once'], ['off', 'Off']], st.config.screen || '', async v => { await cfg({ screen: v }); re() }))), $('p', { cls: 'hint' }, 'Already told a bot to send or buy something? Then it doesn\'t ask again. Files a bot changes keep their old version for two weeks.')),
+      macs(),
       gr('Exceptions', null, bx(ln('Ask first', 'Even for things you allowed before'), rules.filter(r => r.do !== 'allow').map(r => ln(r.text, '', del(r))), add('ask', 'Always ask when it mentions', 'Any word or folder, like "taxes" or "git push".', t => t)),
         $('div', { style: 'height:12px' }), bx(ln('Never ask before sending', '"Always allow" on a card adds a rule here'), rules.filter(r => r.do === 'allow').map(r => ln(r.text, '', del(r))), add('allow', 'Never ask for commands that start with', 'For example "git push". Commands that chain or redirect still ask.', t => 'run: ' + t.replace(/\*+$/, '').trim() + ' *'))),
     ]
@@ -449,7 +480,9 @@ function planRow(name, sub, w) {
   return ln(name, !w ? sub : over ? 'Just started over' : (used >= 100 ? 'All used up. ' : used >= 85 ? 'Almost full. ' : '') + 'Starts over ' + when(w.resets),
     $('span', { cls: 'fill', role: 'meter', 'aria-label': name, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': used }, $('i', { style: `width:${used}%` })), $('span', { cls: 'pct' }, w ? used + '%' : ''))
 }
+const OLD = { updates: 'Application', account: 'You' } // tabs that live in General now
 export function settings(tab = 'general') {
+  const part = OLD[tab]
   if (tab !== 'keys' && !TABS[tab]) tab = 'general'
   if (tab === 'keys') { const d = dialog('', $('div', { cls: 'pad', style: 'width:520px;position:relative' }, ib('x', 'Close', () => d.close(), 'closer'), $('h2', { style: 'margin-bottom:16px' }, 'Keyboard shortcuts'), bx(KEYS.map(([k, t]) => $('div', { cls: 'ln', style: 'min-height:42px;padding:4px 0' }, $('span', { cls: 'x' }, t), $('span', { style: 'color:var(--dim)' }, k)))))); return }
   const nav = $('nav'), body = $('section'), d = dialog('', $('div', { cls: 'set' }, nav, body), ib('x', 'Close', () => d.close(), 'closer'))
@@ -463,4 +496,5 @@ export function settings(tab = 'general') {
   document.addEventListener('fresh', fresh)
   d.addEventListener('close', () => document.removeEventListener('fresh', fresh))
   draw()
+  if (part) [...body.querySelectorAll('.gr')].find(e => e.querySelector('h3').textContent === part)?.scrollIntoView()
 }

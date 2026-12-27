@@ -1,7 +1,7 @@
 // The full page of one bot: everything about how it works and what it knows.
 import { $, api, go, when, icon, ib, btn, askText, confirmBox, menu, gr, bx, ln, act, sw, sel, note, pickFile } from './lib.js'
 import { st, bot, load, face, factRow, addFact, botSet, botMenu, openPage, shareBot, drawPage } from './app.js'
-import { settings as openSettings, planSays, newBot, editRoutine, routineMenu, EFFORTS, CLAUDE } from './forms.js'
+import { settings as openSettings, planSays, newBot, editRoutine, routineMenu, EFFORTS, CLAUDE, LEVELS, sureFree } from './forms.js'
 import { apps, skill, dropSkill } from './apps.js'
 import { CREW } from './crew.js'
 
@@ -30,7 +30,7 @@ export function botPage(b) {
       prov?.kind === 'claude-cli' && st.plan.week && ln('Your plan', planSays(), btn('Limits', () => openSettings('usage'))))),
     gr('Apps', act('Connect apps', () => apps()), bx($('button', { cls: 'ln', onclick: () => apps('mine') }, icon('plug'), $('span', { cls: 'x' }, $('b', {}, st.config.apps.length ? st.config.apps.filter(a => !a.off).map(a => a.name).join(', ') || 'All switched off' : 'Nothing connected yet'), $('small', {}, 'Your bots share the same apps'))))),
     gr('Your computers', act('Add folder', async () => { const p = await askText('Folder', '', 'Paste the full path, like C:\\Users\\you\\Documents\\school', 'Add'); if (p) await set({ folders: [...(b.folders || []), p.replace(/^"|"$/g, '')] }) }), bx(
-      ln('Before it sends something', { ask: 'It gets on with things, and asks before it sends anything.', auto: 'It sends things without asking too.', off: 'No access to your computers outside its own folder.' }[b.access], sel('When it wants to change something', [['ask', 'Ask me'], ['auto', 'Just do it'], ['off', 'Never']], b.access, v => set({ access: v }))),
+      ln('Autonomy', { careful: LEVELS[0][1], auto: LEVELS[1][1], free: LEVELS[2][1], off: 'No access to your computers outside its own folder.' }[b.access] || 'Set for all bots in Settings, Permissions', sel('Autonomy', [['ask', 'Like the others'], ['careful', 'Careful'], ['auto', 'Relaxed'], ['free', 'Full'], ['off', 'Own folder only']], b.access, async v => { if (v === 'free' && !await sureFree(b.name)) return drawPage(); await set({ access: v }) })),
       (b.folders || []).map(f => ln(f, 'Can read and change files here', ib('x', 'Remove folder', () => set({ folders: b.folders.filter(x => x !== f) }), 's'))))),
     gr('Notifications', null, bx(ln('Notify me', 'When it finishes or needs you', sw('Notify me', !b.muted, on => set({ muted: !on }))))),
   ]

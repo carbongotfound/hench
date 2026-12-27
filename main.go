@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-const version = "0.1.0"
+const version = "0.2.0-beta.3"
 
 var port int
 
@@ -106,7 +106,7 @@ func expireAll() {
 		S.Lock()
 		var open []string
 		for _, m := range S.log(id).msgs {
-			if m.Card != nil && m.Card.State == "open" && m.Card.Kind == "approve" {
+			if m.Card != nil && m.Card.State == "open" && (m.Card.Kind == "approve" || m.Card.Kind == "mac") {
 				open = append(open, m.ID)
 			}
 		}

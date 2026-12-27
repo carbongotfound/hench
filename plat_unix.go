@@ -186,6 +186,32 @@ const agent = `<?xml version="1.0" encoding="UTF-8"?>
 
 func noteVersion() {}
 
+// intoDock puts Hench in the Dock, once: it keeps running with its window closed, and then there's nothing else to click. Whoever
+// drags it out again doesn't get it back.
+func intoDock(app string) {
+	S.Lock()
+	done := S.Cfg.Docked
+	S.Unlock()
+	if !mac || done || filepath.Dir(app) != "/Applications" {
+		return
+	}
+	has, err := exec.Command("/usr/bin/defaults", "read", "com.apple.dock", "persistent-apps").Output()
+	if err != nil {
+		return
+	}
+	if !strings.Contains(string(has), filepath.Base(app)) {
+		tile := "<dict><key>tile-data</key><dict><key>file-data</key><dict><key>_CFURLString</key><string>" + app + "</string><key>_CFURLStringType</key><integer>0</integer></dict></dict></dict>"
+		if exec.Command("/usr/bin/defaults", "write", "com.apple.dock", "persistent-apps", "-array-add", tile).Run() != nil {
+			return
+		}
+		exec.Command("/usr/bin/killall", "Dock").Run() // it only reads that when it starts
+	}
+	S.Lock()
+	S.Cfg.Docked = true
+	S.save("config")
+	S.Unlock()
+}
+
 func setAutostart(on bool) error {
 	if !mac {
 		return nil
@@ -328,30 +354,37 @@ func desktop(hidden bool) {
 // ---- the screen ----
 
 // On a Mac, HenchScreen does the work (mac/screen.swift). It stays open for a while, because it remembers the controls it found.
-var hand struct {
+type helper struct {
+	sync.Mutex
 	cmd  *exec.Cmd
 	in   io.WriteCloser
 	out  *bufio.Reader
 	quit *time.Timer
 }
 
-func dropHand() {
-	if hand.cmd != nil {
-		c := hand.cmd
+// A second one looks while the first one works, or watching would stand still during a long bit of typing.
+var hand, eye helper
+
+func (h *helper) drop() {
+	if h.cmd != nil {
+		c := h.cmd
 		c.Process.Signal(syscall.SIGTERM) // it lets go of any key it holds first
 		kill := time.AfterFunc(time.Second, func() { c.Process.Kill() })
 		c.Wait()
 		kill.Stop()
-		hand.cmd = nil
+		h.cmd = nil
 	}
 }
 
-var handMu sync.Mutex
+func screenDo(ctx context.Context, a Act) (Seen, error) { return hand.do(ctx, a, 10*time.Minute) }
 
-func screenDo(ctx context.Context, a Act) (Seen, error) {
-	handMu.Lock()
-	defer handMu.Unlock()
-	if a.Do == "bye" && hand.cmd == nil {
+func peek(ctx context.Context, a Act) (Seen, error) { return eye.do(ctx, a, time.Minute) }
+
+// do hands one line to the helper and starts it when needed. It goes when it had nothing to do for that long.
+func (h *helper) do(ctx context.Context, a Act, stay time.Duration) (Seen, error) {
+	h.Lock()
+	defer h.Unlock()
+	if a.Do == "bye" && h.cmd == nil {
 		return Seen{}, nil
 	}
 	if a.Do == "key" {
@@ -365,24 +398,19 @@ func screenDo(ctx context.Context, a Act) (Seen, error) {
 		}
 		a.Text = strings.Join(keys, ",")
 	}
-	if hand.cmd == nil {
-		own := os.Getenv("HENCH_SCREEN") // for tests
-		if own == "" {
-			exe, _ := os.Executable()
-			own = filepath.Join(filepath.Dir(exe), "HenchScreen")
-		}
-		c := exec.Command(own)
+	if h.cmd == nil {
+		c := exec.Command(screenHelper())
 		in, _ := c.StdinPipe()
 		out, _ := c.StdoutPipe()
 		if err := c.Start(); err != nil {
 			return Seen{}, errors.New("this copy of Hench can't use the screen")
 		}
-		hand.cmd, hand.in, hand.out = c, in, bufio.NewReader(out)
+		h.cmd, h.in, h.out = c, in, bufio.NewReader(out)
 	}
-	if hand.quit != nil {
-		hand.quit.Stop()
+	if h.quit != nil {
+		h.quit.Stop()
 	}
-	hand.quit = time.AfterFunc(10*time.Minute, func() { handMu.Lock(); dropHand(); handMu.Unlock() })
+	h.quit = time.AfterFunc(stay, func() { h.Lock(); h.drop(); h.Unlock() })
 	b, _ := json.Marshal(a)
 	type res struct {
 		line []byte
@@ -396,23 +424,54 @@ func screenDo(ctx context.Context, a Act) (Seen, error) {
 			line, err = out.ReadBytes('\n')
 		}
 		got <- res{line, err}
-	}(hand.in, hand.out)
+	}(h.in, h.out)
 	var s Seen
 	select {
 	case r := <-got:
 		if r.err != nil || json.Unmarshal(r.line, &s) != nil {
-			dropHand()
+			h.drop()
 			return Seen{}, errors.New("the screen helper stopped. Try again")
 		}
 	case <-time.After(90 * time.Second):
-		dropHand()
+		h.drop()
 		return Seen{}, errors.New("the screen didn't answer")
 	case <-ctx.Done(): // stop means stop, also halfway through typing
-		dropHand()
+		h.drop()
 		return Seen{}, ctx.Err()
+	}
+	if s.Need != "" {
+		h.drop() // a program that was told no keeps hearing no, a new one doesn't
 	}
 	if s.Err != "" {
 		return Seen{}, errors.New(s.Err)
+	}
+	return s, nil
+}
+
+func screenHelper() string {
+	if own := os.Getenv("HENCH_SCREEN"); own != "" { // for tests
+		return own
+	}
+	exe, _ := os.Executable()
+	return filepath.Join(filepath.Dir(exe), "HenchScreen")
+}
+
+// allowed asks macOS what Hench may do, or opens its switch for that. Each time in a new program, because a running one never
+// hears that the screen was allowed.
+func allowed(ctx context.Context, a Act) (Seen, error) {
+	args := []string{"--allowed"}
+	if a.Do == "allow" {
+		if a.Text != "hands" && a.Text != "eyes" {
+			return Seen{}, errors.New("there's no such switch")
+		}
+		args = []string{"--allow", a.Text}
+	}
+	ctx, stop := context.WithTimeout(ctx, 15*time.Second)
+	defer stop()
+	out, err := exec.CommandContext(ctx, screenHelper(), args...).Output()
+	var s Seen
+	if err != nil || json.Unmarshal(out, &s) != nil {
+		return Seen{}, errors.New("this copy of Hench can't use the screen")
 	}
 	return s, nil
 }

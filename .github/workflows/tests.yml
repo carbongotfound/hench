@@ -1,0 +1,34 @@
+# Only tests, on this branch only: no release, nothing to download, no certificate. The real one is build.yml on main.
+name: tests
+on: { push: { branches: [tests] } }
+permissions: { contents: read }
+env: { GOFLAGS: -mod=vendor, HENCH_REAL: "" }
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod, cache: false }
+      - run: brew install --quiet makensis
+      - run: go test -timeout 3m .
+      - run: ./build.sh
+      - run: HENCH_REAL=1 HENCH_SCREEN=$PWD/out/Hench.app/Contents/MacOS/HenchScreen go test -timeout 4m -run TestRealScreen -v .
+      - run: sh test/mac.sh
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod, cache: false }
+      - run: go test -timeout 3m .
+      - shell: bash
+        run: |
+          mkdir -p out; v=$(sed -n 's/^const version = "\(.*\)"/\1/p' main.go)
+          CGO_ENABLED=0 go build -trimpath -ldflags "-H windowsgui -s -w" -o out/Hench.exe .
+          n="/c/Program Files (x86)/NSIS/makensis.exe"; [ -f "$n" ] || choco install nsis -y --no-progress
+          MSYS_NO_PATHCONV=1 "$n" -V2 "-DVERSION=$v" "-DNUMBERS=${v%%-*}" win/setup.nsi
+      - run: $env:HENCH_REAL='1'; go test -timeout 4m -run TestRealScreen -v .
+      - run: ./test/windows.ps1

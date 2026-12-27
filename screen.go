@@ -34,6 +34,7 @@ type Act struct {
 	ToY  int     `json:"toy,omitempty"`
 	Secs float64 `json:"secs,omitempty"`
 	Sure bool    `json:"sure,omitempty"` // the user said yes to this one
+	PID  int     `json:"pid,omitempty"`  // peek: the app to look at
 	Sign
 }
 
@@ -107,11 +108,18 @@ type Seen struct {
 	Secret bool   `json:"secret,omitempty"` // a password box
 	Own    bool   `json:"own,omitempty"`    // Hench's own window
 	Idle   int    `json:"idle,omitempty"`   // milliseconds since anyone touched the mouse or keyboard
+	Need   string `json:"need,omitempty"`   // nothing was done yet: macOS doesn't allow hands or eyes
+	Hands  bool   `json:"hands,omitempty"`  // what macOS allows: using apps, and looking at the screen
+	Eyes   bool   `json:"eyes,omitempty"`
 	Err    string `json:"err,omitempty"`
+
+	PID int     `json:"pid,omitempty"` // the app a step was in, for peek
+	PX  float64 `json:"px,omitempty"`  // peek: where the pointer is in the picture, 0 to 1
+	PY  float64 `json:"py,omitempty"`
 }
 
-var screenTool = Tool{"screen", "Use apps on the screen, for what no command or connected app can do. open an app, find lists its controls with ids, then press, set or read those. see takes a picture; xy are pixels in it.",
-	"do:str! open, focus, close, find, press, set, read, see, click, double, right, drag, scroll, type, key or wait; at:str id like e12, app or window; text:str to type, set or find, keys like ctrl+s, or up or down; xy:str 640,360, and two spots for drag; secs:int to hold or wait; risk:str send, buy or delete, if this step does that; ok:str as for run", (*Run).tScreen}
+var screenTool = Tool{"screen", "Use apps on the screen when no command or connected app can do it. open an app, find lists controls with ids, then press, set or read them. see takes a picture, xy are its pixels. End with see and show, to check it and show the user.",
+	"do:str! open, focus, close, find, press, set, read, see, click, double, right, drag, scroll, type, key or wait; at:str id like e12, app or window; text:str to type, set or find, keys like ctrl+s, up or down; xy:str 640,360, two spots for drag; secs:int; show:bool picture into the chat; risk:str send, buy or delete, if it does that; ok:str as for run", (*Run).tScreen}
 
 // screenWorks is off where there's no screen to use, like a server.
 var screenWorks = runtime.GOOS != "linux" || os.Getenv("HENCH_SCREEN") != ""
@@ -161,6 +169,12 @@ func presses(chord string) (press, send bool) {
 
 // do checks one step and then does it. It runs on the computer the screen belongs to.
 func (a Act) do(ctx context.Context) (Seen, error) {
+	if a.Do == "allowed" || a.Do == "allow" {
+		return allowed(ctx, a)
+	}
+	if a.Do == "peek" { // beside the step that's going on, never after it
+		return peek(ctx, a)
+	}
 	screenMu.Lock()
 	defer screenMu.Unlock()
 	if a.Do == "scroll" {
@@ -182,23 +196,28 @@ func (a Act) do(ctx context.Context) (Seen, error) {
 	}
 	if a.Do != "open" && a.Do != "focus" && a.Do != "move" && a.Do != "scroll" {
 		w, err := screenDo(ctx, Act{Do: "what", At: a.At, Text: a.Do, X: a.X, Y: a.Y})
-		if err != nil {
-			return Seen{}, err
+		if err != nil || w.Need != "" {
+			return w, err
 		}
 		if err := offLimits(a.Do, w); err != nil {
 			return Seen{}, err
 		}
 		if kind := a.risk(w); kind != "" && !a.Sure {
-			where := w.App
-			if w.Window != "" && w.Window != w.App {
-				where = w.Window
-			}
-			return Seen{Hold: kind, What: strings.TrimSpace(clip(w.Name, 40) + " in " + clip(where, 60))}, nil
+			return Seen{Hold: kind, What: w.button()}, nil
 		}
 	}
 	s, err := screenDo(ctx, a)
 	lastAct = time.Now()
 	return s, err
+}
+
+// button is what a step presses, in words.
+func (w Seen) button() string {
+	where := w.App
+	if w.Window != "" && w.Window != w.App {
+		where = w.Window
+	}
+	return strings.TrimSpace(clip(w.Name, 40) + " in " + clip(where, 60))
 }
 
 func (a Act) risk(w Seen) string {
@@ -285,7 +304,7 @@ func (r *Run) tScreen(a map[string]any) (string, error) {
 		return "", errors.New("this computer has no screen to use")
 	}
 	if first {
-		if _, err := r.permit("Let bots use the screen"+d.on()+"?", "They can look at your windows, and click and type in your apps, on every computer you linked. Pictures of the screen go to the AI they think with.\n\nYou're only asked this once. Settings, Permissions turns it off.", "", worry{"screen", ""}, "", false); err != nil {
+		if _, err := r.permit("Let bots use the screen"+d.on()+"?", "They can look at your windows, and click and type in your apps, on every computer you linked. Pictures of the screen go to the AI they think with.\n\nYou're only asked this once. Settings, Permissions turns it off.", "", worry{"screen", "", false}, "", false); err != nil {
 			return "", err
 		}
 		S.Lock()
@@ -303,28 +322,295 @@ func (r *Run) tScreen(a map[string]any) (string, error) {
 	r.shown[argStr(a, "on")] = Act{Do: "bye", Sign: Sign{Who: act.Who, Say: "Done", Stand: act.Stand, Light: act.Light}}
 	r.mu.Unlock()
 	if k := argStr(a, "risk"); k == "send" || k == "buy" || k == "delete" {
-		if err := r.sure(d, act, k, "", argStr(a, "ok")); err != nil {
+		what := ""
+		if act.Do == "press" || act.Do == "click" || act.Do == "double" { // whoever decides has to know which button, the bot's word for it isn't enough
+			if w, err := r.onScreen(d, Act{Do: "what", At: act.At, Text: act.Do, X: act.X, Y: act.Y}); err == nil && w.Need == "" {
+				what = w.button()
+			}
+		}
+		if err := r.sure(d, act, k, what, argStr(a, "ok")); err != nil {
 			return "", err
 		}
 		act.Sure = true
 	}
-	s, err := r.onScreen(d, act)
+	s, err := r.step(d, act)
 	if err == nil && s.Hold != "" {
 		if err := r.sure(d, act, s.Hold, s.What, argStr(a, "ok")); err != nil {
 			return "", err
 		}
 		act.Sure = true
-		s, err = r.onScreen(d, act)
+		s, err = r.step(d, act)
 	}
 	if err != nil {
 		return "", err
 	}
+	r.onto(d, s.PID)
 	if len(s.Pic) > 0 {
 		r.mu.Lock()
 		r.pics = append(r.pics, Img{"image/jpeg", base64.StdEncoding.EncodeToString(s.Pic)})
 		r.mu.Unlock()
+		if a["show"] == true {
+			if err := r.showScreen(d, s.Pic); err != nil {
+				return "", err
+			}
+			s.Text += ". The user sees it in the chat too"
+		}
 	}
 	return s.Text, nil
+}
+
+// Eye is where a bot is working on a screen, for whoever wants to watch.
+type Eye struct {
+	dev  *Device
+	pid  int
+	name string // the computer's
+
+	mu   sync.Mutex // one picture at a time, shared by every window that's watching
+	last map[string]any
+	at   time.Time
+}
+
+// onto notes the app a step was in. The window shows it from then on.
+func (r *Run) onto(d *Device, pid int) {
+	if pid == 0 { // Hench's own window, the desktop, or an older Hench there
+		return
+	}
+	name := ""
+	if d != nil {
+		name = d.Name
+	} else {
+		S.Lock()
+		name = S.Cfg.Name
+		S.Unlock()
+	}
+	r.mu.Lock()
+	if r.eye != nil && r.eye.pid == pid && r.eye.name == name {
+		r.mu.Unlock()
+		return
+	}
+	r.eye = &Eye{dev: d, pid: pid, name: name}
+	state, tool := r.state, r.tool
+	r.mu.Unlock()
+	r.status(state, tool)
+}
+
+const peekEvery = 400 * time.Millisecond
+
+// watch gives the window one small picture of the app a bot is using. It has to ask for each one, so nothing is taken or sent
+// when nobody looks, and nothing is kept.
+func watch(v in) (any, error) {
+	runMu.Lock()
+	r := runs[v.Chat+"|"+v.ID]
+	runMu.Unlock()
+	if r == nil {
+		return nil, nil
+	}
+	S.Lock()
+	off := S.Cfg.Screen == "off"
+	S.Unlock()
+	r.mu.Lock()
+	e := r.eye
+	r.mu.Unlock()
+	if e == nil || off {
+		return nil, nil
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if time.Since(e.at) < peekEvery {
+		return e.last, nil
+	}
+	ctx, stop := context.WithTimeout(v.ctx, 8*time.Second)
+	defer stop()
+	j := Job{Op: "screen", Act: &Act{Do: "peek", PID: e.pid}}
+	var out string
+	var err error
+	if e.dev == nil {
+		out, err = j.do(ctx)
+	} else {
+		out, err = e.dev.do(ctx, j)
+	}
+	var s Seen
+	if err == nil {
+		err = json.Unmarshal([]byte(out), &s)
+	}
+	if err != nil {
+		return nil, err
+	}
+	e.at, e.last = time.Now(), nil
+	if len(s.Pic) > 0 {
+		e.last = map[string]any{"pic": s.Pic, "x": s.PX, "y": s.PY}
+	}
+	return e.last, nil
+}
+
+// showScreen puts a picture of a screen in the chat.
+func (r *Run) showScreen(d *Device, pic []byte) error {
+	S.Lock()
+	dir, name := filepath.Join(S.home(r.Bot), "screens"), S.Cfg.Name
+	S.Unlock()
+	if d != nil {
+		name = d.Name
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	p := free(dir, "Screen of "+name+".jpg")
+	if err := os.WriteFile(p, pic, 0600); err != nil {
+		return err
+	}
+	f, err := fileInfo(p)
+	if err != nil {
+		return err
+	}
+	S.post(r.Chat, Msg{From: r.Bot, Files: []File{f}, Routine: r.Routine})
+	return nil
+}
+
+// step does one thing on a screen, and helps the user through macOS's own switches when those are in the way.
+func (r *Run) step(d *Device, a Act) (Seen, error) {
+	s, err := r.onScreen(d, a)
+	if err != nil || s.Need == "" {
+		return s, err
+	}
+	if err := r.letMac(d, s.Need); err != nil {
+		return Seen{}, err
+	}
+	if s, err = r.onScreen(d, a); err == nil && s.Need != "" {
+		err = errors.New("macOS still says no there, so nothing was done. Tell the user to quit Hench on that Mac, open it again and ask again")
+	}
+	return s, err
+}
+
+func (s Seen) missing() (out []string) {
+	if !s.Hands {
+		out = append(out, "hands")
+	}
+	if !s.Eyes {
+		out = append(out, "eyes")
+	}
+	return
+}
+
+var macLook = 2 * time.Second // how often it checks whether the switches are on
+
+// letMac puts up a card with macOS's two switches and goes on by itself once they're on. Both at once, because the other one is
+// always next. need is the one this step can't do without.
+func (r *Run) letMac(d *Device, need string) error {
+	name, id := "", ""
+	if d != nil {
+		name, id = d.Name, d.ID
+	}
+	S.Lock()
+	b := S.bot(r.Bot)
+	if d == nil {
+		name = S.Cfg.Name
+	}
+	S.Unlock()
+	no := fmt.Errorf("the user didn't switch that on for Hench on %s, so nothing was done. Say what you couldn't do and don't try again unless they ask", name)
+	key := "mac " + id + " " + need
+	r.mu.Lock()
+	denied := r.denied[key]
+	r.mu.Unlock()
+	if b == nil || denied {
+		return no
+	}
+	look := func() (Seen, error) { return r.onScreen(d, Act{Do: "allowed"}) }
+	has, err := look()
+	if err != nil {
+		return err
+	}
+	open := has.missing()
+	if len(open) == 0 {
+		return nil
+	}
+	ch := make(chan answer, 1)
+	m := Msg{ID: newID(), From: r.Bot, Routine: r.Routine, Card: &Card{Kind: "mac", Title: "Let Hench use " + name + "?", Rule: id, Options: open, State: "open"}}
+	waitMu.Lock()
+	waiting[m.ID] = ch
+	waitMu.Unlock()
+	defer func() {
+		waitMu.Lock()
+		delete(waiting, m.ID)
+		waitMu.Unlock()
+	}()
+	S.post(r.Chat, m)
+	r.mu.Lock()
+	was, tool := r.state, r.tool
+	r.mu.Unlock()
+	r.status("waiting for you", "")
+	defer r.status(was, tool)
+	notify(b, r.Chat, "macOS has to let me use "+name, "ask")
+	end := time.Now().Add(30 * time.Minute)
+	for {
+		skip := false
+		select {
+		case <-ch:
+			skip = true
+		case <-time.After(macLook):
+		case <-r.ctx.Done():
+			setCard(r.Chat, m.ID, "expired")
+			return r.ctx.Err()
+		}
+		if s, err := look(); err == nil { // it may be away for a moment, when macOS reopens Hench there
+			has = s
+		}
+		left := has.missing()
+		switch {
+		case len(left) == 0:
+			setCard(r.Chat, m.ID, "allowed")
+			return nil
+		case skip && !slices.Contains(left, need): // good enough for this step
+			return nil
+		case skip || time.Now().After(end):
+			setCard(r.Chat, m.ID, "expired")
+			r.mu.Lock()
+			r.denied[key] = true
+			r.mu.Unlock()
+			return no
+		case !slices.Equal(left, open):
+			open = left
+			S.edit(r.Chat, m.ID, func(m *Msg) { m.Card.Options = left })
+		}
+	}
+}
+
+// screens is for the window: what macOS allows on one computer, or its switch for it.
+func screens(v in) (any, error) {
+	a := Act{Do: v.Do, Text: v.Text}
+	if a.Do != "allow" {
+		a.Do = "allowed"
+	}
+	ctx, stop := context.WithTimeout(v.ctx, 20*time.Second)
+	defer stop()
+	j := Job{Op: "screen", Act: &a}
+	var out string
+	var err error
+	if v.ID == "" {
+		out, err = j.do(ctx)
+	} else {
+		var d *Device
+		S.Lock()
+		for i := range S.Cfg.Devices {
+			if S.Cfg.Devices[i].ID == v.ID {
+				c := S.Cfg.Devices[i]
+				d = &c
+			}
+		}
+		S.Unlock()
+		if d == nil {
+			return nil, errors.New("that computer isn't linked anymore")
+		}
+		out, err = d.do(ctx, j)
+	}
+	if err != nil {
+		if strings.Contains(err.Error(), "can't do that yet") {
+			err = errors.New("Hench is too old there. Update it first")
+		}
+		return nil, err
+	}
+	var s Seen
+	err = json.Unmarshal([]byte(out), &s)
+	return map[string]bool{"hands": s.Hands, "eyes": s.Eyes}, err
 }
 
 // leaveScreens lets it wave and go once the job is over.
@@ -376,7 +662,7 @@ func (r *Run) sure(d *Device, a Act, kind, what, ok string) error {
 	if what != "" {
 		rule = "screen: " + what
 	}
-	_, err := r.permit(verb+d.on()+"?", detail, rule, worry{kind, ""}, ok, false)
+	_, err := r.permit(verb+d.on()+"?", detail, rule, worry{kind, "", false}, ok, false)
 	return err
 }
 

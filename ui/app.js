@@ -1,7 +1,7 @@
-import { $, api, go, icon, ib, btn, day, when, size, md, dialog, confirmBox, askText, menu, note, copy, download, pickFile, gr, bx, ln, act, chips, find } from './lib.js'
+import { ver, $, api, go, icon, ib, btn, day, when, size, md, dialog, confirmBox, askText, menu, note, copy, download, pickFile, gr, bx, ln, act, chips, find } from './lib.js'
 import { avatar, move } from './avatar.js'
 import { sheet, sheetOf } from './stand.js'
-import { newBot, editGroup, newGroup, editSection, settings, start, nearLimit } from './forms.js'
+import { newBot, editGroup, newGroup, editSection, settings, start, nearLimit, macRows } from './forms.js'
 import { botPage } from './page.js'
 import { hill, redrawHills, snow } from './scene.js'
 import { play } from './sound.js'
@@ -93,7 +93,7 @@ export function drawRail() {
     hid.length > 0 && $('button', { cls: 'away-now', onclick: e => { const r = e.currentTarget.getBoundingClientRect(); menu(r.left, r.bottom, hid.map(b => ['eye', b.name, () => show(b.id)])) } }, `${hid.length} hidden`))
   const pc = mine(), away = pc.id && host().name, me = $('button', { cls: 'who-am-i', title: `${pc.name}${away ? ', on ' + away : ''}\nYour computers, right-click to rename`, 'aria-label': 'Your computers, on ' + pc.name, onclick: () => settings('devices'), oncontextmenu: e => { e.preventDefault(); renamePC() } },
     $('span', { cls: 'pc' }, icon(pc.kind || 'desktop'), away && $('i', { cls: st.lost ? 'off' : '' })), $('span', { cls: 'x' }, $('b', {}, pc.name), $('small', {}, away ? (st.lost ? 'Looking for ' : 'On ') + away : 'This computer')))
-  rail.replaceChildren(flakes, box, $('div', { cls: 'booth' }, behind() && (st.here.update || st.next?.ready || !/key|Applications/.test(st.here.updateErr)) ? $('button', { cls: 'btn go upd', title: 'Install ' + behind(), 'aria-label': 'Install the update', onclick: go(updateNow) }, 'Update') : /key|Applications/.test(st.here.updateErr) ? $('button', { cls: 'btn upd', title: st.here.updateErr, onclick: () => settings('updates') }, 'Can\'t update') : $('span', { cls: 'word' }, 'hench'),
+  rail.replaceChildren(flakes, box, $('div', { cls: 'booth' }, behind() && (st.here.update || st.next?.ready || !/key|Applications/.test(st.here.updateErr)) ? $('button', { cls: 'btn go upd', title: 'Install ' + ver(behind()), 'aria-label': 'Install the update', onclick: go(updateNow) }, 'Update') : /key|Applications/.test(st.here.updateErr) ? $('button', { cls: 'btn upd', title: st.here.updateErr, onclick: () => settings('updates') }, 'Can\'t update') : $('span', { cls: 'word' }, 'hench', st.here.version.includes('-beta') && $('small', {}, 'BETA')),
     $('div', { cls: 'foot' }, me, ib('search', 'Search (Ctrl+K)', () => palette()), ib('plug', 'Connect apps (Ctrl+Shift+M)', () => apps()), ib('gear', 'Settings (Ctrl+,)', () => settings()))))
   box.scrollLeft = at
   if (seen !== st.cur) { seen = st.cur; box.querySelector('.on')?.scrollIntoView({ inline: 'nearest', block: 'nearest' }) }
@@ -129,21 +129,22 @@ export const updateNow = async () => {
   await load(); await freshHere(); drawUpdate()
 }
 const nudge = $('div', { cls: 'nudge', role: 'status' })
+let waved = '' // the version whose "Installing" was closed. It still installs
 function drawUpdate() {
   const v = behind(), going = st.here.updating || st.next?.yes || localStorage.installing === v, err = st.next?.err, why = err || st.here.updateErr
   if (v && st.here.host && localStorage.installing === v && !st.next?.yes) { // the main computer is done, so now this one
     if (st.next?.ready && err) { delete localStorage.installing; note(`${host().name} couldn't update: ${err}`) }
     else if (!st.next?.ready && st.here.update && !Object.keys(st.runs).length) { delete localStorage.installing; api('update', { do: 'now' }).then(freshHere, x => note(x.message)) }
   }
-  if (!v || !st.config?.ready || !going && localStorage.updateLater === v) return nudge.remove()
+  if (!v || !st.config?.ready || (going ? waved : localStorage.updateLater) === v) return nudge.remove()
   const key = v + going + why + Object.values(st.runs).map(r => r.bot)
   if (nudge.isConnected && nudge.dataset.key === key) return
   nudge.dataset.key = key
   const busy = [...new Set(Object.values(st.runs).map(r => bot(r.bot)?.name).filter(Boolean))]
   const guv = $('span', { cls: 'who' }, avatar(CREW[0].avatar))
   nudge.replaceChildren(guv, going
-    ? $('div', {}, $('b', {}, 'Installing Hench ' + v), $('p', {}, busy.length ? `As soon as ${busy.length > 1 ? 'the bots are' : busy[0] + ' is'} done. It starts again by itself.` : 'Back in a few seconds.'))
-    : $('div', {}, $('b', {}, `Hench ${v} is out`), $('p', {}, why ? 'Last try: ' + why : 'Want to install it? If a bot is busy it waits, then it starts again by itself.'),
+    ? $('div', {}, $('b', {}, 'Installing Hench ' + ver(v)), $('p', {}, busy.length ? `As soon as ${busy.length > 1 ? 'the bots are' : busy[0] + ' is'} done. It starts again by itself.` : 'Back in a few seconds.'), ib('x', 'Close. It still installs', () => { waved = v; drawUpdate() }, 'shut'))
+    : $('div', {}, $('b', {}, `Hench ${ver(v)} is out`), $('p', {}, why ? 'Last try: ' + why : 'Want to install it? If a bot is busy it waits, then it starts again by itself.'),
       $('div', { cls: 'end' }, btn('Later', () => { localStorage.updateLater = v; drawUpdate() }, 'quiet'), btn('Install', go(updateNow), 'go'))))
   body.append(nudge)
 }
@@ -309,8 +310,13 @@ function cardView(m) {
     const value = () => { if (!vals) return c.edit ? box.value : ''; const out = { ...vals }; for (const k in boxes) out[k] = boxes[k].value; return Object.keys(boxes).some(k => out[k] !== vals[k]) ? JSON.stringify(out, null, 2) : c.detail }
     const box = form || (c.edit && open ? $('textarea', { value: c.detail, rows: Math.min(9, c.detail.split('\n').reduce((n, l) => n + Math.ceil((l.length || 1) / 52), 0)), 'aria-label': 'Edit before you allow it', spellcheck: false }) : c.detail && $('pre', { cls: /^(self|screen)$/.test(c.sort) ? 'plain' : '' }, c.detail))
     return $('div', { cls: 'card' + (open ? ' open' : '') }, $('h3', {}, c.title), box, open && c.warn && $('div', { cls: 'w' }, c.warn),
-      open ? $('div', { cls: 'row' }, btn(YES[c.sort] || 'Allow', () => send('allow', value()), 'go'), c.rule && $('button', { cls: 'btn', title: 'Never ask again for: ' + c.rule, onclick: go(() => send('always', value())) }, 'Always allow'), btn('No', () => send('deny'), 'quiet'))
+      open ? $('div', { cls: 'row' }, btn(YES[c.sort] || 'Allow', () => send('allow', value()), 'go'), c.rule && $('button', { cls: 'btn', title: 'Never ask again for: ' + c.rule, onclick: go(() => send('always', value())) }, 'Always allow'), btn('No', () => send('deny'), 'quiet'), c.sort !== 'buy' && c.sort !== 'ask' && btn('Ask me less', () => settings('rules'), 'quiet'))
         : $('div', { cls: 'done' }, cards[c.state]))
+  }
+  if (c.kind === 'mac') {
+    const name = st.computers.find(x => x.id === (c.rule || ''))?.name || 'that Mac'
+    return $('div', { cls: 'card mac' + (open ? ' open' : '') }, $('h3', {}, c.title), open ? [$('p', { cls: 'w' }, `macOS wants you to flip these yourself. Open shows the switch on ${name}, and I carry on once both are on.`), macRows(c.rule || '', name, c.options || []), $('div', { cls: 'row' }, btn('Go on without', () => send('deny'), 'quiet'))]
+      : $('div', { cls: 'done' }, c.state === 'allowed' ? 'Switched on' : 'Went on without'))
   }
   if (c.kind === 'secret') {
     const i = $('input', { cls: 'in', type: 'password', placeholder: 'Paste it here', 'aria-label': c.title, autocomplete: 'off' })
@@ -318,7 +324,8 @@ function cardView(m) {
       open ? [$('div', { cls: 'row' }, i, $('button', { cls: 'btn go' }, 'Save'), btn('Skip', () => send('deny'), 'quiet')), $('p', { cls: 'hint' }, `Goes into the vault, locked with ${safe()}. The AI never sees it.`)] : $('div', { cls: 'done' }, c.state === 'answered' ? 'Saved in the vault' : 'Skipped'))
   }
   const i = $('input', { cls: 'in', placeholder: 'Something else…' })
-  return $('form', { cls: 'card ask' + (open ? ' open' : ''), onsubmit: go(e => { e.preventDefault(); return i.value.trim() && send('', i.value) }) }, $('h3', {}, c.title),
+  const q = c.title.trim(), long = q.length > 110 || /\n|\*\*|`/.test(q) // a list to agree to reads like a message, not like a headline
+  return $('form', { cls: 'card ask' + (open ? ' open' : ''), onsubmit: go(e => { e.preventDefault(); return i.value.trim() && send('', i.value) }) }, long ? $('div', { cls: 'bub' }, md(q)) : $('h3', {}, q),
     open && c.options?.length > 0 && [$('div', { cls: 'row' }, c.options.map(o => btn(o, () => send('', o)))), $('div', { cls: 'row' }, i, $('button', { cls: 'btn' }, 'Send'))])
 }
 const src = (m, n) => `/file?chat=${st.cur}&id=${m.id || m}&n=${n}`
@@ -360,6 +367,7 @@ function msgView(m, prev) {
     (m.text || m.files) && $('div', { cls: 'tools' }, m.from !== 'me' && ib('smile', 'React', e => { const r = e.currentTarget.getBoundingClientRect(); const mm = menu(r.left, r.bottom + 4, [$('div', { cls: 'em' }, ['👍', '👎', '❤️', '😂', '🔥', '👀'].map(x => $('button', { onclick: go(() => { mm.hidePopover(); return api('react', { chat: st.cur, id: m.id, text: x }) }) }, x)))]) }, 's'),
       ib('reply', 'Reply', () => { st.quote = m; drawComp() }, 's'),
       ib('more', 'More', e => { const r = e.currentTarget.getBoundingClientRect(); menu(r.left, r.bottom + 4, [m.text && ['copy', 'Copy', () => copy(m.text)], own(m.steps).length > 0 && ['list', 'What it did', () => dialog('', $('div', { cls: 'pad did' }, $('h2', {}, 'What it did'), $('div', { cls: 'steps' }, stepRows(m))))], $('p', { cls: 'hint', style: 'margin:4px 11px 6px' }, new Date(m.t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }))]) }, 's')))
+  e.querySelectorAll('.bub a[data-file]').forEach(a => { a.onclick = go(x => { x.preventDefault(); return api('open', { chat: st.cur, id: m.id, n: +a.dataset.file }) }) })
   return e
 }
 const stepRows = m => own(m.steps).map(s => $('div', { cls: s.ok ? '' : 'no' }, $('span', {}, s.what + (s.ok ? '' : ' (not done)'))))
@@ -425,14 +433,54 @@ function drawLive(id) {
     l.el = msgView({ id, from: l.bot, text: '', t: Date.now() }, st.msgs.at(-1))
     l.bub = $('div', { cls: 'bub live' })
     l.el.append(l.bub)
-    log.insertBefore(l.el, busy.isConnected ? busy : null)
+    log.insertBefore(l.el, tail())
     drawBusy(); drawPill(); drawPage()
   }
   l.bub.replaceChildren(...md(l.text))
   stand()
 }
 const busy = $('div', { cls: 'busy', role: 'status' })
-function drawBusy() { busyLine(); stand() }
+const tail = () => eye.isConnected ? eye : busy.isConnected ? busy : null // new messages go above these
+function drawBusy() { busyLine(); drawEye(); stand() }
+
+// Watching a bot use a screen. The window asks for each picture, so none is taken when this isn't open and in sight.
+const eye = $('div', { cls: 'eye' })
+let looking = false
+function drawEye() {
+  const r = runsIn(st.cur).find(r => r.screen), b = r && bot(r.bot)
+  if (!b) return eye.remove()
+  const shut = !!localStorage.noWatch, key = [r.chat, r.bot, r.screen, shut].join('|')
+  if (eye.dataset.key !== key) {
+    eye.dataset.key = key
+    const box = $('div', { cls: 'glass' }, $('p', {}, 'Looking…'))
+    eye.replaceChildren($('header', {}, $('span', {}, `${b.name} on ${r.screen}`),
+      btn(shut ? 'Watch' : 'Hide', () => { shut ? delete localStorage.noWatch : localStorage.noWatch = '1'; drawEye() }, 'quiet'), btn('Stop', () => api('stop', { chat: r.chat }), 'bad')), ...shut ? [] : [box])
+  }
+  if (!eye.isConnected) log.insertBefore(eye, busy.isConnected ? busy : null)
+  look()
+}
+async function look() {
+  if (looking) return
+  looking = true
+  while (eye.isConnected && !document.hidden && !localStorage.noWatch) {
+    const t = Date.now(), key = eye.dataset.key, [chat, id] = key.split('|'), s = await api('watch', { chat, id }).catch(() => null)
+    if (key === eye.dataset.key && eye.isConnected) glimpse(bot(id), s)
+    await new Promise(ok => setTimeout(ok, s ? Math.max(50, 500 - (Date.now() - t)) : 1500))
+  }
+  looking = false
+}
+function glimpse(b, s) {
+  const box = eye.querySelector('.glass')
+  if (!box || !b) return
+  if (!s) return box.querySelector('img') || box.replaceChildren($('p', {}, "There's no window to show right now"))
+  if (!box.querySelector('img')) box.replaceChildren($('img', { alt: `The app ${b.name} is using` }), face(b))
+  const [img, me] = box.children, inside = s.x >= 0 && s.x <= 1 && s.y >= 0 && s.y <= 1
+  img.src = 'data:image/jpeg;base64,' + s.pic
+  me.className = 'av ' + mood(b)
+  me.hidden = !inside
+  if (inside) me.style.cssText = `left:${s.x * 100}%;top:${s.y * 100}%`
+}
+document.addEventListener('visibilitychange', () => { if (eye.isConnected) look() })
 function busyLine() {
   const rs = runsIn(st.cur)
   if (!rs.length) return busy.remove()
@@ -651,7 +699,7 @@ const on = {
       const prev = st.msgs.at(-1)
       st.msgs.push(msg)
       if (gap(prev, msg)) return drawLog()
-      log.insertBefore(msgView(msg, prev), busy.isConnected ? busy : null)
+      log.insertBefore(msgView(msg, prev), tail())
       stand(); drawPage()
     }
   },
@@ -661,10 +709,10 @@ const on = {
     if (!queued.has(id)) { queued.add(id); requestAnimationFrame(() => { queued.delete(id); drawLive(id) }) }
   },
   drop({ id }) { st.live[id]?.el?.remove(); delete st.live[id] },
-  run({ chat, bot: b, state, tool }) {
+  run({ chat, bot: b, state, tool, screen }) {
     const k = chat + '|' + b, was = !!st.runs[k]
     if (state) {
-      st.runs[k] = { chat, bot: b, state, tool }
+      st.runs[k] = { chat, bot: b, state, tool, screen }
     } else {
       delete st.runs[k]
       if (was) moment(b, st.failed?.[b] ? 'sad' : 'cheer')
@@ -674,7 +722,7 @@ const on = {
     if (bot(st.cur)) { drawPill(); if (b === st.cur || bot(st.cur).members?.includes(b)) drawPage() }
     if (chat === st.cur) { drawBusy(); if (was !== !!state) comp.act?.() }
     if (!state) refresh()
-    if (nudge.isConnected) drawUpdate()
+    if (nudge.isConnected || localStorage.installing) drawUpdate()
   },
   update: async () => { await load(); await freshHere() },
   sound: ({ what }) => { if (!localStorage[what === 'ask' ? 'noAskSound' : 'noDoneSound']) play(what) },

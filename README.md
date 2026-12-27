@@ -78,9 +78,15 @@ Google makes everybody bring their own key. Hench walks you through it once, for
 
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/ask-light.png"><img src="docs/ask-dark.png" alt="Whim says: I won't buy the boat without asking." width="100%"></picture>
 
-They get on with things. They stop before sending, buying, deleting for good, opening places with passwords, and a few risky tricks. If you already said "send it", there's no card. Buying always needs a clear yes.
+They get on with things. How much they do alone is up to you, in Settings, Permissions, or for one bot:
 
-What a bot changes outside its own folder keeps its old version for two weeks. The check reads commands, not the insides of a script a bot writes and then runs, so keep an eye on those.
+- **Careful** (how it starts): asks before sending, buying, deleting for good, opening places with passwords, and a few risky tricks.
+- **Relaxed:** sends by itself, asks for the rest.
+- **Full:** sends by itself too. A small AI stops what could wreck your files or your computer. Nothing checks what gets sent. You only get asked before buying, wiping a drive or letting someone into your computer. It can miss something, so don't point it at the only copy of anything.
+
+If you already said "send it", there's no card. If you don't answer one, they do the rest and come back to it. Buying always needs a clear yes.
+
+What a bot changes outside its own folder keeps its old version for two weeks. Below Full, only the command is read, not the insides of a script it starts, so keep an eye on those.
 
 ## What they keep
 
@@ -105,7 +111,7 @@ Go and plain JavaScript, no Electron, everything it needs is in `vendor`. You ne
 <details><summary>What is where</summary>
 
 - `brain.go`: how a bot thinks, what gets sent, summaries, hand-offs, groups
-- `tools.go`: what bots can do. `consent.go`: when they have to ask
+- `tools.go`: what bots can do. `consent.go`: when they have to ask. `check.go`: the safety check for full autonomy
 - `screen.go`: using the apps on a screen, with `screen_windows.go` and `mac/screen.swift` doing the clicking
 - `job.go`: the work itself, on whichever computer it happens
 - `link.go`: the brain's side of linking. `away.go`: the other computer's side
@@ -121,7 +127,7 @@ To put out a version, change `version` in `main.go` and push to `main`. GitHub t
 
 </details>
 
-Working on this with an AI? Everything it needs is in [AGENTS.md](AGENTS.md).
+Want to help? [CONTRIBUTING.md](CONTRIBUTING.md) says how, also without writing code. What's coming is in [ROADMAP.md](ROADMAP.md). Working on this with an AI? Everything it needs is in [AGENTS.md](AGENTS.md).
 
 ## Found a bug?
 

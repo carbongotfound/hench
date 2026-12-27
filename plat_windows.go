@@ -540,3 +540,5 @@ func readPlace(file string, p *placement) {
 func writePlace(file string, p placement) {
 	writeAtomic(file, []byte(fmt.Sprint(p.show, " ", p.left, " ", p.top, " ", p.right, " ", p.bottom)))
 }
+
+func intoDock(string) {}

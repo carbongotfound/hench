@@ -101,6 +101,34 @@ func TestRealScreen(t *testing.T) {
 		t.Fatal("typing didn't stick: " + s.Text)
 	}
 	pic = step(Act{Do: "see", At: app})
+	// Watching along shows that app and nothing else, also while a step is going on.
+	if pic.PID == 0 {
+		t.Fatal("nobody could watch that")
+	}
+	typing := make(chan bool)
+	go func() { Act{Do: "type", Text: strings.Repeat("and more ", 25)}.do(ctx); close(typing) }()
+	time.Sleep(300 * time.Millisecond)
+	for i := range 6 {
+		t0 := time.Now()
+		p, err := Act{Do: "peek", PID: pic.PID}.do(ctx)
+		busy := false
+		select {
+		case <-typing:
+		default:
+			busy = true
+		}
+		c, _ := jpeg.DecodeConfig(bytes.NewReader(p.Pic))
+		t.Logf("peek %d: %v, %d KB, %dx%d, pointer %.2f %.2f, still typing: %v", i, time.Since(t0).Round(time.Millisecond), len(p.Pic)>>10, c.Width, c.Height, p.PX, p.PY, busy)
+		if err != nil || c.Width < 200 || c.Width > 1001 {
+			t.Fatal("no live picture: ", err, c)
+		}
+		os.WriteFile("out/screen-live.jpg", p.Pic, 0644)
+		time.Sleep(200 * time.Millisecond)
+	}
+	<-typing
+	if p, err := (Act{Do: "peek", PID: os.Getpid()}).do(ctx); err != nil || len(p.Pic) > 0 {
+		t.Fatal("a program without a window gave a picture", err)
+	}
 	os.WriteFile("out/screen-app.jpg", pic.Pic, 0644)
 	c, _ = jpeg.DecodeConfig(bytes.NewReader(pic.Pic))
 	step(Act{Do: "click", X: c.Width / 2, Y: c.Height / 2})

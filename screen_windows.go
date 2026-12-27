@@ -58,6 +58,10 @@ var (
 	pGetDC         = user32.NewProc("GetDC")
 	pReleaseDC     = user32.NewProc("ReleaseDC")
 	pLayered       = user32.NewProc("UpdateLayeredWindow")
+	pPrint         = user32.NewProc("PrintWindow")
+	pHung          = user32.NewProc("IsHungAppWindow")
+	pWindowRect    = user32.NewProc("GetWindowRect")
+	pCursorPos     = user32.NewProc("GetCursorPos")
 	pAffinity      = user32.NewProc("SetWindowDisplayAffinity")
 	pPeek          = user32.NewProc("PeekMessageW")
 	pDrawText      = user32.NewProc("DrawTextW")
@@ -214,6 +218,9 @@ var screenJobs = sync.OnceValue(func() chan func(*hands) {
 	return ch
 })
 
+// allowed: only macOS has switches for this.
+func allowed(context.Context, Act) (Seen, error) { return Seen{Hands: true, Eyes: true}, nil }
+
 func screenDo(ctx context.Context, a Act) (Seen, error) {
 	type res struct {
 		s   Seen
@@ -226,6 +233,9 @@ func screenDo(ctx context.Context, a Act) (Seen, error) {
 			return
 		}
 		s, err := h.do(ctx, a)
+		if err == nil {
+			s.PID = h.usedApp(a)
+		}
 		out <- res{s, err}
 	}:
 	case <-ctx.Done():
@@ -987,16 +997,100 @@ func (h *hands) see(a Act) (Seen, error) {
 	if ok == 0 {
 		return Seen{}, errors.New("Windows gave no picture. The screen may be locked")
 	}
-	img := image.NewRGBA(image.Rect(0, 0, int(pw), int(ph)))
+	pic, err := encode(px, pw, ph, 72)
+	if err != nil {
+		return Seen{}, err
+	}
+	h.left, h.top, h.scale = r.left, r.top, float64(bw)/float64(pw)
+	return Seen{Text: fmt.Sprintf("Picture %dx%d. In front: %s", pw, ph, front()), Pic: pic}, nil
+}
+
+func encode(px []byte, w, h int32, quality int) ([]byte, error) {
+	img := image.NewRGBA(image.Rect(0, 0, int(w), int(h)))
 	for i := 0; i < len(px); i += 4 {
 		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = px[i+2], px[i+1], px[i], 255
 	}
 	var out bytes.Buffer
-	if err := jpeg.Encode(&out, img, &jpeg.Options{Quality: 72}); err != nil {
-		return Seen{}, err
+	err := jpeg.Encode(&out, img, &jpeg.Options{Quality: quality})
+	return out.Bytes(), err
+}
+
+// usedApp is the app a step was in, so someone can watch it. Not always the one in front: controls can be pressed behind it.
+func (h *hands) usedApp(a Act) int {
+	w := front()
+	switch a.Do {
+	case "idle", "what", "bye":
+		return 0
+	case "find", "see":
+		w, _ = windowNamed(a.At)
+	case "press", "set", "read":
+		if el := h.ids[strings.ToLower(a.At)]; el != nil {
+			w = h.windowOf(el, w)
+		}
 	}
-	h.left, h.top, h.scale = r.left, r.top, float64(bw)/float64(pw)
-	return Seen{Text: fmt.Sprintf("Picture %dx%d. In front: %s", pw, ph, front()), Pic: out.Bytes()}, nil
+	if w.own() || w.title == "Program Manager" {
+		return 0
+	}
+	return int(w.pid)
+}
+
+// peek is for someone watching along: only the window of the app the bot is in, never the screen around it.
+func peek(ctx context.Context, a Act) (Seen, error) {
+	type res struct {
+		s   Seen
+		err error
+	}
+	out := make(chan res, 1)
+	go func() {
+		runtime.LockOSThread() // never unlocked: the thread goes with this, and so does what the next line did to it
+		pAware.Call(^uintptr(3))
+		s, err := peekAt(a.PID)
+		out <- res{s, err}
+	}()
+	select {
+	case r := <-out:
+		return r.s, r.err
+	case <-ctx.Done():
+		return Seen{}, ctx.Err()
+	}
+}
+
+func peekAt(pid int) (Seen, error) {
+	for _, w := range openWindows() {
+		hung, _, _ := pHung.Call(w.h)
+		small, _, _ := pIsIconic.Call(w.h)
+		if int(w.pid) != pid || w.own() || hung != 0 || small != 0 {
+			continue
+		}
+		var all, f rect // Windows counts an invisible edge to the window, f is what one sees
+		pWindowRect.Call(w.h, uintptr(unsafe.Pointer(&all)))
+		if n, _, _ := pDwmGet.Call(w.h, 9, uintptr(unsafe.Pointer(&f)), 16); n != 0 {
+			f = all
+		}
+		aw, ah, bw, bh := all.right-all.left, all.bottom-all.top, f.right-f.left, f.bottom-f.top
+		if bw < 40 || bh < 40 || aw < bw || ah < bh {
+			continue
+		}
+		full, _, freeFull := canvas(aw, ah)
+		defer freeFull()
+		k := max(1, float64(max(bw, bh))/1000)
+		pw, ph := int32(math.Round(float64(bw)/k)), int32(math.Round(float64(bh)/k))
+		dc, px, free := canvas(pw, ph)
+		defer free()
+		if full == 0 || dc == 0 {
+			return Seen{}, errors.New("Windows gave no picture")
+		}
+		if ok, _, _ := pPrint.Call(w.h, full, 2); ok == 0 {
+			return Seen{}, errors.New("Windows gave no picture")
+		}
+		pStretchMode.Call(dc, 4)
+		pStretch.Call(dc, 0, 0, uintptr(pw), uintptr(ph), full, uintptr(f.left-all.left), uintptr(f.top-all.top), uintptr(bw), uintptr(bh), 0xCC0020)
+		pic, err := encode(px, pw, ph, 60)
+		var p [2]int32
+		pCursorPos.Call(uintptr(unsafe.Pointer(&p)))
+		return Seen{Pic: pic, PX: float64(p[0]-f.left) / float64(bw), PY: float64(p[1]-f.top) / float64(bh)}, err
+	}
+	return Seen{}, nil
 }
 
 // at turns a spot in the last picture into one on the screen.

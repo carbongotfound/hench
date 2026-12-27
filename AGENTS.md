@@ -1,6 +1,6 @@
 # Working on Hench
 
-For any AI agent that picks this up. Read this first, then `README.md` for what the app does and which file does what. The code is small on purpose, so read it too.
+For any AI agent that picks this up. Read this first, then `ROADMAP.md` for what's next, and `README.md` for what the app does and which file does what. The code is small on purpose, so read it too.
 
 ## Who it's for
 
@@ -14,14 +14,19 @@ When you report back: short and blunt, say plainly what wasn't tested, and show 
 - **Never show tokens** or token counts anywhere. Saving them still matters a lot, just silently. Settings, Usage limits shows how full the Claude plan is in percent, and from 80% on a line above the message box warns, which Claude Code sends along with its answers (`plan.go`).
 - Quiet, neutral UI. Colour belongs to the hill, the mascots and the user's own messages, never to buttons, cards or prompts.
 - Mascots are friendly pixel blobs. No animals, no robots, nothing glossy or "AI looking". Names: Guv, Snoop, Kludge, Blurb, Smudge, Budge, Noggin, Whim.
-- Sounds are soft and only for the first run, a finished job and a bot that needs you (`ui/sound.js`). Real recordings, never synth beeps. Settings, General has the volume.
+- Sounds are soft and only for the first run, a finished job and a bot that needs you (`ui/sound.js`). Real recordings, never synth beeps. Settings, General has the volume, and also the name, updates and Quit: no tabs of their own.
 - Versions started over at 0.1.0 for the launch, so 0.1.0 is newer than any 2.x still running somewhere (`alreadyRunning` in `update.go`).
 - Updates are never installed by themselves. The window asks, waits for the bots to finish, then restarts. From a linked computer it updates both, the main one first (`updateNow` in `ui/app.js`, `afterBots` in `update.go`).
+- One update a week, with the new things and the small fixes together, and none in a week with nothing worth it. What crashes, loses files, stops installing or updating, or is a security hole goes out the same day.
 - What's new pops up only for changes people notice, every three days at most (`ui/news.js`). Most versions get no entry.
+- On a Mac it puts itself in the Dock once (`intoDock`), because it keeps running with the window closed.
 - It has to work with one computer and nothing else. Linking is extra.
 - No voice for now. A button for the dictation of Windows and macOS was tried and dropped because it's bad; if it comes back, then with a Whisper model the user picks and downloads. No computer of the bots' own, no Share button. Little RAM and disk (about 20 MB RAM for the Go side).
-- Bots just get on with it. They ask only before sending, buying, deleting for good, and a few risky tricks, and not even then if the user already said so. Buying always needs a clear yes.
-- Bots can use the apps on a screen (from the user's own Reach and reach-mac). Asked once for all computers, then Settings, Permissions. Never Hench's own window, never typing in a terminal, never a password box, and a button called Send, Buy or Delete asks like anything else.
+- Bots just get on with it, and there are levels (`level` in `consent.go`, Settings, Permissions, or per bot): Careful asks before sending, deleting for good, risky commands and buying; Relaxed sends by itself; Full asks for nothing but buying and what's marked `hard` (wiping a drive, who gets into the computer, Hench's own data, keys that leave the computer). Not even then if the user already said so. Buying always needs a clear yes.
+- With Full, the cheap model at low effort judges each step that could destroy something or harm the computer (`check.go`), **never sending or posting**: the user's own words, what the bot did, the step, the script it runs, `git status`. **Never what the bot says about it**, or anything it read: a tricked bot argues well. A no goes to the bot, which finds another way; after three in one job, or without an answer, the user gets a card.
+- A card never holds up a job. After 45 seconds without an answer the bot does the rest, the card stays, and a late yes still does it, once (`parked` in `tools.go`).
+- Bots can use the apps on a screen (from the user's own Reach and reach-mac). Asked once for all computers, then Settings, Permissions. On a Mac that lacks macOS's own two switches a card shows both, opens them there and goes on by itself once they're on (`letMac` in `screen.go`). A job on a screen ends with a picture in the chat. Never Hench's own window, never typing in a terminal, never a password box, and a button called Send, Buy or Delete asks like anything else.
+- While a bot is in an app you can watch (`watch` in `screen.go`, `drawEye` in `ui/app.js`): two small pictures a second of that app's window, never the whole screen, with the bot standing at the pointer. The window asks for each one, so nothing is taken when nobody looks, and nothing is kept.
 - Bots may change their own instructions when told to, without a card.
 - A bot stays with a slow job and says when it's finished, without being asked (`wait` in `tools.go`). A message sent meanwhile gets its answer right away.
 - Every bot learns by itself and knows its own things. Quietly: nothing under a message says so, it shows under Knows.
@@ -35,7 +40,7 @@ When you report back: short and blunt, say plainly what wasn't tested, and show 
 Picked from three pictures. A hard black and white version with a pixel font was tried and dropped. Show a new look as pictures first and only push it after a yes.
 
 The crew is the interface. They stand on a **pixel hill** across the top of the window (`ui/scene.js`): night with stars in dark mode, day with sun and clouds in light mode. From December to February it's under snow, with flakes (winter, nothing about Christmas). Click one to talk to it; that one gets bigger and its name goes on a white pill. Sections are wooden signposts between them. A pinned bot stands in a big see-through square. At the right end: the computer's name, search, apps and settings.
-Below, everything is calm: a header with the bot's name and three tabs (Chat, Routines, Bot settings, which holds Setup, Knows and Files), and the chat. No side panel: there was one, and it went.
+Below, everything is calm: a header with the bot's name and three tabs (Chat, Routines, Bot settings, which holds Setup, Knows and Files), and the chat. A beta says BETA next to the name, the only capitals there are. No side panel: there was one, and it went.
 The chat is boxes: the user's on the right in the bot's colour, the bot's on the left in `--tile`. No dates between messages, the time is in a message's menu. A small copy of the bot stands next to its newest reply.
 
 Rules: neutral greys from the variables at the top of `app.css`, thin lines in `--ring`, corners from `--r`. Selected is a step lighter (`--tile`), the main button is `--ink`. Colour belongs to the hill, the crew and the user's messages. Gabarito for names and titles, Onest for the rest. No gradients or glows; the only pixels are the hill and the crew. Sentence case, plain words, no labels in capitals.
@@ -47,7 +52,7 @@ Go, no web framework, everything vendored. `api.go` serves the UI and a JSON API
 `ui/` is plain JS modules with no build step. `$('div', { cls, onclick }, ...kids)` in `lib.js` makes DOM nodes. Nothing a bot writes ever becomes live HTML.
 On a device, `away.go` forwards everything to the host, so the UI can't tell the difference. Work on a computer runs through `job.go` wherever it belongs.
 The window of `Hench.dmg` is `mac/dmg.py` (green all year, no snowy one). `test/window/banners.py` draws its picture, `build.sh` packs it on a Mac.
-The screen: `screen.go` has the tool and every rule, once for all systems. `screen_windows.go` is plain Go with COM calls by number, `mac/screen.swift` is a helper that starts when needed, stays ten minutes and speaks lines of JSON. `what` looks at a control before anything touches it.
+The screen: `screen.go` has the tool and every rule, once for all systems. `screen_windows.go` is plain Go with COM calls by number, `mac/screen.swift` is a helper that starts when needed, stays ten minutes and speaks lines of JSON. A second copy of it only takes the live pictures (`eye` in `plat_unix.go`), or watching would freeze while the first one types. `what` looks at a control before anything touches it.
 The bot itself follows the real mouse on its own bit of hill, and never draws a pointer of its own (that flickered against the real one). `ui/stand.js` draws it as one strip of cells, the window saves that per bot (`/api/stand`), and both systems only cut it up. `ui/name.ttf` and `ui/sans.ttf` are the app's fonts as plain files for that.
 Bots answer questions about Hench from its own code: `help.go` reads the words out of the settings in `ui/`, so a new `ln(...)` in `TABS` is known without writing it down anywhere. Their links like `[Settings, Devices](hench:devices)` open that place.
 Reporting a bug is Settings, Report a bug (`bug` in `TABS`): it opens a filled-in issue on GitHub, or a bot writes it and posts it with `gh` after a yes. Only the version and system go along, never a computer's name.
@@ -59,6 +64,11 @@ Traps that cost time before:
 - GitHub's MCP server doesn't let apps register; use the `gh` token. Google needs the user's own client, and its `/mcp/v1self` address, because Hench can't answer the questions the other one asks. Vercel and Canva only let approved apps in.
 - Go sends an empty list as `null`.
 - The PC's window comes from the Mac mini, pages and events both. Anything about the PC itself (`/api/here`, `/api/update`) the window has to ask for.
+- What the user writes while a bot works travels in a tool's answer, and a careful bot takes that for a trick. `userCode` in `tools.go` goes in front of it, the bot knows it from its instructions, and it's cut out of everything a tool finds.
+- macOS shows one permission popup at a time and drops the next, so `allow` in `mac/screen.swift` clears the old one. A running program never hears that the screen was allowed, so that is asked in a new one each time.
+- macOS ties a permission to the app's signature. Every Mac build is signed with the same certificate of our own (`HENCH_CERT`, a secret on GitHub, made once by `mac/certificate.sh`), or everyone's switches still look on after an update and count for nothing. Never release without it: the build stops when it's missing. It doesn't help against the "not opened" warning.
+- macOS doesn't always list an app that asked. So `Guide` in `mac/screen.swift` floats next to the settings with Hench's icon to drag into the list. macOS then wants the user's password.
+- An update waits in `/Applications/.hench-new`. As `Hench.new.app` next to it, macOS took it for another app and listed that name.
 - On a Mac a right click opens on press, so a `popover: 'auto'` menu closes on release. `menu()` closes itself instead.
 - A private copy of this repo still updates itself, but every release check then needs a key (`gh` or Settings).
 
@@ -70,18 +80,18 @@ Traps that cost time before:
 
 `test/window/` clicks through the real window with Playwright and a pretend AI (`llm.py`). `pip install playwright && playwright install chromium` first. Each file prints PASS or FAIL lines and `FAILED: []` at the end. Pictures go to `/tmp/hench-pics`.
 
-- `first.py` first run, `run.py` everything basic, `prompts.py` every card, `know.py` learning, vault, sections and pins, `status.py` the status line, `two.py` host and device, `frame.py` the Windows frame and small windows, `apps.py` connecting apps, `tour.py /tmp/hench new` a picture of every screen.
+- `first.py` first run, `run.py` everything basic, `prompts.py` every card, `know.py` learning, vault, sections and pins, `status.py` the status line, `mac.py` macOS's switches on a linked Mac, `two.py` host and device, `frame.py` the Windows frame and small windows, `apps.py` connecting apps, `tour.py /tmp/hench new` a picture of every screen.
 
 Every release starts with `.github/release.md`: how to get past macOS, big and with pictures.
-To release: bump `version` in `main.go`, run `win/version` (see the top of its `main.go`), push to `main`. GitHub tests on a real Mac and a real Windows machine, then publishes. A push that only changes `.md` files builds nothing.
+To release: bump `version` in `main.go`, run `win/version` (see the top of its `main.go`), push to `main`. GitHub tests on a real Mac and a real Windows machine, then publishes. Betas (`0.2.0-beta.1`) are for the maker's own computers only: push them to the branch `beta` of the private `hench-test`, never to this repo, and keep that one private. A computer looks there once a beta was installed on it by hand, with the `gh` sign-in of the main computer (`followBetas`, `newestOf` in `update.go`). New things go through a beta first, then the same code goes to `main` without the ending. A linked computer follows its main one. A push that only changes `.md` files builds nothing.
 
 ## Not tested, or known to be missing
 
 - Signing in to Google, GitHub, Notion and the others against the real services. Only against a pretend one.
 - Learning with a real model. A look back that fails is skipped, not tried again.
-- The check on risky commands reads the command, not a script the bot wrote and then runs.
+- Watching a bot ran on GitHub's Mac (TextEdit) and Windows (Notepad), never yet over a real link between two computers. Open menus are windows of their own and don't show in it.
+- The safety check with a real model (`TestCheckForReal`). Below Full, only the command is read, not a script it starts.
 - The screen tool ran on GitHub's Mac (TextEdit) and Windows (Notepad). Not with a real model, several monitors, games or web pages. Shortcuts and buttons without a name aren't recognised as sending.
-- macOS forgets its Accessibility and Screen Recording permission after an update, because the app isn't signed by Apple.
 - Gmail can't send, only draft.
 - The Mac app isn't notarized, the Windows one isn't signed.
 
@@ -89,4 +99,4 @@ To release: bump `version` in `main.go`, run `win/version` (see the top of its `
 
 Update it when a decision, the look, the structure or a trap changes. Not for every fix, and not as a diary. Keep it about this long.
 
-Last updated for 0.1.0.
+Last updated for 0.2.0.

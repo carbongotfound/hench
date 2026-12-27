@@ -343,8 +343,9 @@ func fire(id, payload string, test bool) {
 		return
 	}
 	rec := RunRec{T: time.Now().UnixMilli(), State: "running"}
-	if !test && limit > 0 && S.spentToday() > limit {
-		rec.State, rec.Note = "skipped", "routines used up what they may use today. Settings, General has the limit"
+	_, once := nextRun(c.When, time.Now()) // a time that's over: it only gets this one turn
+	if !test && once == nil && limit > 0 && S.spentToday() > limit {
+		rec.State, rec.Note = "skipped", "routines reached their daily limit. It's in Settings, Usage limits"
 		record(id, rec, false)
 		return
 	}
@@ -377,6 +378,7 @@ func fire(id, payload string, test bool) {
 	r := newRun(c.Bot, c.Bot, "routine")
 	defer r.cancel()
 	r.Routine = c.Name
+	r.words = "A routine the user has running, called " + c.Name + ": " + clip(c.Do, 2000)
 	if err := claim(r, true); err != nil {
 		return
 	}
@@ -386,6 +388,9 @@ func fire(id, payload string, test bool) {
 	}
 	err := r.work(task)
 	release(r)
+	if !test {
+		S.spend(byRoutines, r.usage)
+	}
 	rec.State, rec.Tok = "succeeded", r.usage.In+r.usage.Out
 	if n := len(r.said); n > 0 {
 		rec.Note = clip(r.said[n-1], 200)

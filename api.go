@@ -140,7 +140,7 @@ func notify(b *Bot, chat, text, sound string) {
 	if !on || hub.watching(chat) {
 		return
 	}
-	text = clip(strings.Join(strings.Fields(text), " "), 180)
+	text = clip(strings.Join(strings.Fields(strings.NewReplacer("**", "", "`", "").Replace(text)), " "), 180)
 	if last == "" || !tell(last, map[string]string{"op": "toast", "title": name, "text": text, "chat": chat}) { // only where the user was last, so three computers don't ring at once
 		toast(name, text, chat)
 	}
@@ -208,6 +208,8 @@ func routes() *http.ServeMux {
 	get("/api/state", func(q *http.Request) (any, error) { return state(callerOf(q).dev), nil })
 	get("/api/here", here)
 	do("/api/here", setHere)
+	do("/api/screens", screens)
+	do("/api/watch", watch)
 	do("/api/join", join)
 	do("/api/leave", leave)
 	do("/api/find", findHosts)
@@ -1021,7 +1023,7 @@ func saveConfig(v in) (any, error) {
 	if _, ok := v.Set["rules"]; ok {
 		S.Cfg.Rules = nil
 	}
-	if err := patch(v.Set, &S.Cfg, "user theme accent default rules review screen dayCap autostart notify searchKey ready"); err != nil {
+	if err := patch(v.Set, &S.Cfg, "user theme accent default rules review free screen dayCap autostart notify beta searchKey ready"); err != nil {
 		return nil, err
 	}
 	switch k := S.Cfg.SearchKey; {

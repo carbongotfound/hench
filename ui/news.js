@@ -14,7 +14,8 @@ export const NEWS = [
   ]],
 ]
 const PAUSE = 3 * 864e5 // updates can come daily, news shouldn't
-export const older = (a, b) => a.localeCompare(b, undefined, { numeric: true }) < 0
+const cut = v => [v.split('-')[0], v.includes('-') ? 0 : 1, v] // a beta comes before the finished one
+export const older = (a, b) => { const x = cut(a), y = cut(b), by = (p, q) => p.localeCompare(q, undefined, { numeric: true }); return (by(x[0], y[0]) || x[1] - y[1] || by(a, b)) < 0 }
 
 // Which news to show now. Anything held back because the last one was too recent comes along next time.
 export function due(version, seen, last, now = Date.now(), all = NEWS) {
