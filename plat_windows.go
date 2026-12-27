@@ -482,7 +482,7 @@ type point struct{ x, y int32 }
 var oldProc uintptr
 var (
 	whole  atomic.Bool // it covers the whole screen
-	before placement   // and this is where it was
+	before rect        // and this is where it was
 )
 
 // frame does what the title bar would. The page draws its own and asks for the real one to go once it has loaded.
@@ -527,19 +527,17 @@ func frame(h uintptr, do string) {
 		pCursor.Call(uintptr(unsafe.Pointer(&p)))
 		pPost.Call(h, ncDown, hit, uintptr(uint32(p.y)<<16|uint32(p.x)&0xffff))
 	case "full": // over the taskbar and all, for a video or watching a bot
-		var p placement
-		p.length = uint32(unsafe.Sizeof(p))
 		m, _, _ := pMonitorOf.Call(h, 2)
 		info := struct {
 			size       uint32
 			full, work rect
 			flags      uint32
 		}{size: 40}
-		if r, _, _ := pGetPlacement.Call(h, uintptr(unsafe.Pointer(&p))); whole.Load() || r == 0 || m == 0 {
+		if whole.Load() || m == 0 {
 			return
 		}
+		pWindowRect.Call(h, uintptr(unsafe.Pointer(&before)))
 		pMonitorInfo.Call(m, uintptr(unsafe.Pointer(&info)))
-		before = p
 		whole.Store(true)
 		style, _, _ := pGetLong.Call(h, ^uintptr(15))
 		pSetLong.Call(h, ^uintptr(15), style&^0xCF0000) // no borders
@@ -552,8 +550,7 @@ func frame(h uintptr, do string) {
 		style, _, _ := pGetLong.Call(h, ^uintptr(15))
 		pSetLong.Call(h, ^uintptr(15), style|0xCF0000)
 		whole.Store(false)
-		pSetPlacement.Call(h, uintptr(unsafe.Pointer(&before)))
-		pSetPos.Call(h, 0, 0, 0, 0, 0, 0x27)
+		pSetPos.Call(h, 0, uintptr(before.left), uintptr(before.top), uintptr(before.right-before.left), uintptr(before.bottom-before.top), 0x24)
 	case "min":
 		pPost.Call(h, sysCommand, 0xF020, 0)
 	case "max":
