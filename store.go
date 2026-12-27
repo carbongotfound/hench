@@ -44,6 +44,7 @@ type Bot struct {
 	Created  int64    `json:"created"`
 	Unread   int      `json:"unread"`
 	Draft    string   `json:"draft"`
+	Attached []File   `json:"attached,omitempty"` // the files of the draft
 
 	// Rolling summary of everything up to and including message SumTo.
 	Summary string `json:"summary"`

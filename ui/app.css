@@ -140,6 +140,8 @@ main { grid-area: main; min-width: 0; min-height: 0; display: flex; flex-directi
 .bub { --code: var(--bg); font-size: 16.5px; line-height: 25px; overflow-wrap: anywhere; max-width: 100%; width: fit-content; background: var(--tile); padding: 10px 16px 11px; border-radius: 18px; }
 .bub:empty { display: none; }
 .me .bub { background: var(--me); color: var(--on-me); }
+.msg.by { --me: var(--tile); --on-me: var(--ink); } /* on your side, but the colour is only for your own words */
+.by .who { display: flex; align-items: center; gap: 7px; }
 .bub.err { color: var(--bad); }
 .bub.quietly { color: var(--faint); }
 .nb { white-space: nowrap; }

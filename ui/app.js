@@ -167,7 +167,7 @@ const askHere = async () => {
 setInterval(askHere, 6e4)
 addEventListener('focus', askHere)
 export async function renamePC() { const n = await askText('Name this computer', mine().name, 'Bots use this name when they work on it.'); if (n) { await api('here', { set: { name: n } }); st.here.name = n; mine().name = n; drawRail(); document.dispatchEvent(new Event('fresh')) } }
-const preview = (b, l) => (l.from === 'me' ? 'You: ' : b.group ? who(l.from) + ': ' : '') + l.text.replace(/\[([^\]]*)\]\([^)]*\)?/g, '$1').replace(/\*\*|`|^#+ /gm, '')
+const preview = (b, l) => (l.from === 'me' ? 'You: ' : b.group || l.from !== b.id ? who(l.from) + ': ' : '') + l.text.replace(/\[([^\]]*)\]\([^)]*\)?/g, '$1').replace(/\*\*|`|^#+ /gm, '')
 const rename = async b => { const n = await askText('Rename ' + b.name, b.name); if (n) await botSet(b.id, { name: n }) }
 const runsLine = b => { const r = runsIn(b.id)[0] || Object.values(st.runs).find(r => r.bot === b.id); return r ? r.state + '…' : '' }
 const newMenu = (x, y) => menu(x, y, [['plus', 'New bot', () => newBot()], ['people', 'New group chat', newGroup], ['folder', 'New section', () => editSection('')], ['save', 'Add a bot from a file', importBot]])
@@ -238,10 +238,11 @@ settle.observe(scroll) // the message box growing pushes it up
 export async function show(id, around, stay) {
   const b = bot(id)
   if (b && !stay && trail[spot] !== id) { trail = [...trail.slice(0, spot + 1), id].slice(-50); spot = trail.length - 1 }
+  if (drafts[st.cur]) drafts[st.cur].quote = st.quote
   st.cur = b ? id : ''
   st.page = ''
   st.live = {}
-  st.quote = null
+  st.quote = drafts[st.cur]?.quote || null
   localStorage.last = st.cur
   if (!b) { st.msgs = []; drawRail(); drawPill(); log.replaceChildren(); comp.replaceChildren(); page.remove(); return }
   paint(b)
@@ -373,9 +374,10 @@ function fileView(m, f, n) {
 const who = id => id === 'me' ? 'You' : bot(id)?.name || 'Deleted bot'
 function msgView(m, prev) {
   const g = bot(st.cur)?.group && m.from !== 'me', first = !prev || prev.from !== m.from || m.t - prev.t > 6e5 || !!m.routine !== !!prev.routine
-  const q = m.reply && st.msgs.find(x => x.id === m.reply)
-  const e = $('div', { cls: 'msg' + (m.from === 'me' ? ' me' : '') + (first ? ' first' : '') + (g ? ' ing' : ''), 'data-id': m.id },
+  const q = m.reply && st.msgs.find(x => x.id === m.reply), by = !g && m.from !== 'me' && m.from !== st.cur // another bot asks this one, so it stands where you would
+  const e = $('div', { cls: 'msg' + (m.from === 'me' ? ' me' : by ? ' me by' : '') + (first ? ' first' : '') + (g ? ' ing' : ''), 'data-id': m.id },
     g && first && [face(bot(m.from)), $('div', { cls: 'who' }, who(m.from))],
+    by && first && $('div', { cls: 'who' }, face(bot(m.from), 'xs'), who(m.from)),
     m.routine && first && $('div', { cls: 'who' }, 'Routine: ' + m.routine),
     m.reply && $('span', { cls: 'quote', onclick: () => q ? jump(m.reply) : show(st.cur, m.reply) }, q ? who(q.from) + ': ' + (q.text || q.files?.[0]?.name || '') : 'An older message'),
     m.steps?.filter(s => s.bot && bot(s.bot)).map(s => $('div', {}, $('button', { cls: 'sent', title: s.what, onclick: () => show(s.bot) }, face(bot(s.bot), 'xs'), (s.ok ? 'Asked ' : 'No answer from ') + bot(s.bot).name, icon('right')))),
@@ -518,60 +520,82 @@ function busyLine() {
 }
 
 // ---- composer ----
-let files = [], draftT
+// What's typed and attached but not sent yet, for every bot. It's saved with the bot, so it's still there after a restart and on the other computer.
+const drafts = {}
+function draft(b) {
+  const d = drafts[b.id], had = b.attached || []
+  if (d && (d.wait || d.files.some(f => !f.path) || d.text === (b.draft || '') && d.files.length === had.length)) return d // otherwise it changed elsewhere
+  return drafts[b.id] = { text: b.draft || '', files: had.map((f, n) => ({ ...f, url: /^image\//.test(f.mime) ? thumb(b.id, f, n) : '' })) }
+}
+const thumb = (id, f, n) => `/file?chat=${id}&id=draft&n=${n}&f=${encodeURIComponent(f.path)}`
+const plain = files => files.filter(f => f.path).map(({ name, path, size, mime }) => ({ name, path, size, mime }))
+function keepDraft(id) {
+  const d = drafts[id]
+  clearTimeout(d.wait)
+  const w = d.wait = setTimeout(async () => {
+    const text = d.text, files = plain(d.files)
+    try { await api('draft', { chat: id, text, files }) } catch { return } // still only here, so this one counts
+    if (d.wait !== w) return
+    d.wait = 0
+    d.files.filter(f => f.path).forEach((f, n) => { if (f.url.startsWith('/file')) f.url = thumb(id, f, n) }) // one before it may be gone
+    if (bot(id)) Object.assign(bot(id), { draft: text, attached: files })
+  }, 700)
+}
 function drawComp() {
   const b = bot(st.cur)
-  const old = comp.querySelector('textarea'), keep = old?.dataset.chat === b.id
-  if (!keep) files = []
-  const t = $('textarea', { placeholder: 'Tell ' + b.name + ' what to do', spellcheck: !localStorage.nospell, value: keep ? old.value : b.draft || '', rows: 1, 'aria-label': 'Message ' + b.name })
+  const keep = comp.querySelector('textarea')?.dataset.chat === b.id, d = draft(b)
+  const t = $('textarea', { placeholder: 'Tell ' + b.name + ' what to do', spellcheck: !localStorage.nospell, value: d.text, rows: 1, 'aria-label': 'Message ' + b.name })
   t.dataset.chat = b.id
   const grow = () => {
     const box = t.closest('.box')
     box.classList.remove('tall'); t.style.height = '32px'
-    box.classList.toggle('tall', t.scrollHeight > 34 || files.length > 0) // text on top and buttons below once it needs the room
+    box.classList.toggle('tall', t.scrollHeight > 34 || d.files.length > 0) // text on top and buttons below once it needs the room
     t.style.height = Math.min(264, t.scrollHeight) + 'px'
     act()
   }
   const act = () => {
-    const idle = !t.value.trim() && !files.length, run = runsIn(b.id).length > 0
+    const idle = !t.value.trim() && !d.files.length, run = runsIn(b.id).length > 0
     end.replaceChildren(run && idle ? $('button', { cls: 'send', title: 'Stop (Esc)', 'aria-label': 'Stop', onclick: go(() => api('stop', { chat: b.id })) }, icon('stop')) : $('button', { cls: 'send', title: run ? 'Send now, it reads this while working' : 'Send', 'aria-label': 'Send', disabled: idle, onclick: send }, icon('up')))
   }
   const end = $('span', { cls: 'end' })
   const send = go(async () => {
-    const text = t.value.trim(), up = files, reply = st.quote?.id
+    const text = t.value.trim(), up = d.files, reply = st.quote?.id
     if (!text && !up.length) return
     if (!up.every(f => f.path)) return note('Still copying a file, one second')
     const open = st.msgs.filter(m => m.card?.kind === 'approve' && m.card.state === 'open'), say = !up.length && /^(yes|yep|yeah|ok|okay|sure|do it|go ahead|allow|no|nope|don'?t)[.!]*$/i.exec(text)
     const no = /^(n|d)(?!o it)/i.test(text)
     if (say && !no && open.length === 1 && (open[0].card.warn || !/^(send|ask)$/.test(open[0].card.sort))) return note('This one needs the ' + (YES[open[0].card.sort] || 'Allow') + ' button') // a stray ok must never buy or delete
     if (say && open.length === 1) { // a plain yes or no answers the one open card
-      t.value = ''; b.draft = ''; grow()
-      api('draft', { chat: b.id, text: '' }).catch(() => {})
+      t.value = d.text = ''; grow(); keepDraft(b.id)
       return api('card', { chat: b.id, id: open[0].id, do: no ? 'deny' : 'allow', text: open[0].card.edit ? open[0].card.detail : '' })
     }
-    clearTimeout(draftT)
-    t.value = ''; b.draft = ''; files = []; st.quote = null; stick = true
+    clearTimeout(d.wait)
+    const next = drafts[b.id] = { text: '', files: [], wait: -1 }
+    st.quote = null; stick = true
     drawComp()
-    try { await api('send', { chat: b.id, text, reply, files: up.map(({ name, path, size, mime }) => ({ name, path, size, mime })) }) } catch (x) {
-      files = up; comp.querySelector('textarea').value = text; drawComp(); throw x
+    try { await api('send', { chat: b.id, text, reply, files: plain(up) }) } catch (x) {
+      next.text = text + (next.text && '\n' + next.text); next.files = [...up, ...next.files]; keepDraft(b.id) // back where it was, whatever chat is open by now
+      if (st.cur === b.id) drawComp()
+      throw x
     }
+    if (bot(b.id)) Object.assign(bot(b.id), { draft: '', attached: [] })
+    if (next.wait === -1) next.wait = 0
   })
   t.addEventListener('input', () => {
+    d.text = t.value; keepDraft(b.id)
     grow()
     suggest(t, b)
-    clearTimeout(draftT)
-    draftT = setTimeout(() => { b.draft = t.value; api('draft', { chat: b.id, text: t.value }).catch(() => {}) }, 700)
   })
   t.addEventListener('keydown', e => {
     if (sug.isConnected && pickKey(e)) return
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && (e.ctrlKey || !localStorage.ctrlSend)) { e.preventDefault(); send() }
     if (e.key === 'Escape') { if (st.quote) { st.quote = null; drawComp() } else if (runsIn(b.id).length) api('stop', { chat: b.id }) }
-    if (e.key === 'ArrowUp' && !t.value && st.msgs.length) { const m = st.msgs.findLast(m => m.from === 'me'); if (m) { e.preventDefault(); t.value = m.text; grow() } }
+    if (e.key === 'ArrowUp' && !t.value && st.msgs.length) { const m = st.msgs.findLast(m => m.from === 'me'); if (m) { e.preventDefault(); t.value = d.text = m.text; grow(); keepDraft(b.id) } }
   })
   t.addEventListener('paste', e => { if (e.clipboardData.files.length) { e.preventDefault(); attach([...e.clipboardData.files]) } })
   comp.replaceChildren($('div', { cls: 'box' },
     st.quote && $('div', { cls: 'top' }, icon('reply'), $('span', {}, who(st.quote.from) + ': ' + (st.quote.text || st.quote.files?.[0]?.name || '')), ib('x', 'Cancel reply', () => { st.quote = null; drawComp() }, 's')),
-    files.length > 0 && $('div', { cls: 'up' }, files.map(f => $('div', { cls: 'chip' + (f.url ? ' img' : ''), title: f.name }, f.url && $('img', { src: f.url, alt: '' }), $('span', {}, f.name), ib('x', 'Remove', () => { files = files.filter(x => x !== f); drawComp() }, 's')))),
+    d.files.length > 0 && $('div', { cls: 'up' }, d.files.map(f => $('div', { cls: 'chip' + (f.url ? ' img' : ''), title: f.name }, f.url && $('img', { src: f.url, alt: '' }), $('span', {}, f.name), ib('x', 'Remove', () => { d.files = d.files.filter(x => x !== f); keepDraft(b.id); drawComp() }, 's')))),
     $('div', { cls: 'line' }, ib('plus', 'Add files', async () => attach(await pickFile('', true)), 'add'), t, end)))
   drawLimit()
   if (!stick) comp.append(down)
@@ -595,12 +619,14 @@ function drawLimit() {
 async function attach(list) {
   const chat = st.cur
   if (!chat) return
+  const d = draft(bot(chat)), draw = () => st.cur === chat && drawComp() // you may be with another bot before it's copied
   for (const f of list) {
     const x = { name: f.name || 'pasted.png', url: f.type.startsWith('image/') ? URL.createObjectURL(f) : '' }
     if (x.name === 'image.png') x.name = 'screenshot-' + new Date().toISOString().slice(0, 19).replace(/\D/g, '') + '.png'
-    files.push(x)
-    drawComp()
-    try { Object.assign(x, await api(`upload?chat=${chat}&name=${encodeURIComponent(x.name)}`, f)) } catch (e) { files = files.filter(y => y !== x); note(e.message); if (st.cur === chat) drawComp() }
+    d.files.push(x)
+    draw()
+    try { Object.assign(x, await api(`upload?chat=${chat}&name=${encodeURIComponent(x.name)}`, f)) } catch (e) { d.files = d.files.filter(y => y !== x); note(e.message); draw() }
+    keepDraft(chat)
   }
 }
 let over

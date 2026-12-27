@@ -244,7 +244,7 @@ func routes() *http.ServeMux {
 		}
 		S.Lock()
 		if b := S.bot(v.Chat); b != nil {
-			b.Draft = ""
+			b.Draft, b.Attached = "", nil
 			S.save("bots")
 		}
 		S.Unlock()
@@ -254,7 +254,7 @@ func routes() *http.ServeMux {
 		S.Lock()
 		defer S.Unlock()
 		if b := S.bot(v.Chat); b != nil {
-			b.Draft = clip(v.Text, 20000)
+			b.Draft, b.Attached = clip(v.Text, 200000), v.Files
 			S.save("bots")
 		}
 		return nil, nil
@@ -607,6 +607,9 @@ func msgFile(chat, id string, n int) (File, error) {
 	defer S.Unlock()
 	if m := S.log(chat).idx[id]; m != nil && n >= 0 && n < len(m.Files) {
 		return m.Files[n], nil
+	}
+	if b := S.bot(chat); b != nil && id == "draft" && n >= 0 && n < len(b.Attached) {
+		return b.Attached[n], nil
 	}
 	return File{}, errors.New("no such file")
 }
