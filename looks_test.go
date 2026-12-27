@@ -21,6 +21,9 @@ func TestOnlyLooking(t *testing.T) {
 	port = 4000
 	try := func(win bool, want string, cmds ...string) {
 		for _, c := range cmds {
+			if !win && strings.Contains(c, S.dir) && strings.Contains(S.dir, `\`) { // a Windows path is nothing on a Mac
+				continue
+			}
 			if w, _ := weighIn(c, win); w.kind != want {
 				t.Errorf("windows %v %s\n  got %q (%s), want %q", win, c, w.kind, w.why, want)
 			}

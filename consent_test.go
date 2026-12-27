@@ -29,7 +29,7 @@ func TestWeigh(t *testing.T) {
 				t.Errorf("%q: got %q, want %q", c, got, want)
 			}
 			for _, win := range []bool{false, true} {
-				if !win && strings.HasPrefix(c, "type ") { // only shows a file on Windows
+				if !win && (strings.HasPrefix(c, "type ") || strings.Contains(c, S.dir) && strings.Contains(S.dir, `\`)) { // type only shows a file on Windows, and a Windows path is nothing on a Mac
 					continue
 				}
 				// taking out what only looks changes nothing about these
