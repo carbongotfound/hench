@@ -212,12 +212,13 @@ func TestRealScreen(t *testing.T) {
 	if p, _ := (Act{Do: "peek", PID: pic.PID}).do(ctx); math.Abs(p.PX-1./3) > .03 || math.Abs(p.PY-.5) > .03 {
 		t.Fatal("the pointer ended somewhere else: ", p.PX, p.PY)
 	}
+	// not in the middle: GitHub's Mac has a box from the system there
 	const dead = "nothing in that window changed"
-	step(Act{Do: "click", X: c.Width / 2, Y: c.Height / 2})
+	step(Act{Do: "click", X: c.Width / 8, Y: c.Height / 2})
 	if s := step(Act{Do: "type", Text: "x"}); strings.Contains(s.Text, dead) {
 		t.Fatal("it typed, and that shows: " + s.Text)
 	}
-	if s := step(Act{Do: "right", X: c.Width / 2, Y: c.Height / 2}); strings.Contains(s.Text, dead) {
+	if s := step(Act{Do: "right", X: c.Width / 8, Y: c.Height / 2}); strings.Contains(s.Text, dead) {
 		t.Fatal("a menu opened: " + s.Text)
 	}
 	step(Act{Do: "key", Text: "esc"})
@@ -225,8 +226,8 @@ func TestRealScreen(t *testing.T) {
 	for i := 0; i < 4 && !told; i++ { // the system's own popups like to get in between
 		step(Act{Do: "focus", At: app})
 		time.Sleep(time.Second)
-		step(Act{Do: "click", X: c.Width / 2, Y: c.Height / 2})
-		told = strings.Contains(step(Act{Do: "click", X: c.Width / 2, Y: c.Height / 2}).Text, dead) // the cursor is there already
+		step(Act{Do: "click", X: c.Width / 8, Y: c.Height / 2})
+		told = strings.Contains(step(Act{Do: "click", X: c.Width / 8, Y: c.Height / 2}).Text, dead) // the cursor is there already
 	}
 	if !told {
 		t.Error("nothing happened, and nobody said so")
