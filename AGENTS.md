@@ -18,7 +18,7 @@ When you report back: short and blunt, say plainly what wasn't tested, and show 
 - Mascots are friendly pixel blobs. No animals, no robots, nothing glossy or "AI looking". Names: Guv, Snoop, Kludge, Blurb, Smudge, Budge, Noggin, Whim.
 - Sounds are soft and only for the first run, a finished job and a bot that needs you (`ui/sound.js`). Real recordings, never synth beeps. Settings, General has the volume, and also the name, updates and Quit: no tabs of their own.
 - Versions started over at 0.1.0 for the launch, so 0.1.0 is newer than any 2.x still running somewhere (`alreadyRunning` in `update.go`).
-- Updates are never installed by themselves. The window asks, waits for the bots to finish, then restarts. From a linked computer it updates both, the main one first (`updateNow` in `ui/app.js`, `afterBots` in `update.go`). One yes covers both, it says which computer it's about, and what the main one said before it started again never counts (`mainNext`).
+- An update always needs one yes, on any computer, and that's enough for all of them. The window asks, waits for the bots to finish, then the main computer restarts first (`updateNow` in `ui/app.js`, `afterBots` in `update.go`). Linked ones follow the version it runs by themselves, also without a window or after being off (`follow`), but never to one that's newer than the main one's. If one fails, the popup says which and why. What the main one said before it started again never counts (`mainNext`).
 - One update a week, with the new things and the small fixes together, and none in a week with nothing worth it. What crashes, loses files, stops installing or updating, or is a security hole goes out the same day.
 - What's new pops up only for changes people notice, every three days at most (`ui/news.js`). Most versions get no entry.
 - On a Mac it puts itself in the Dock once (`intoDock`), because it keeps running with the window closed.
@@ -100,7 +100,7 @@ To release: bump `version` in `main.go`, run `win/version` (see the top of its `
 - Signing in to Google, GitHub, Notion and the others against the real services. Only against a pretend one.
 - Learning with a real model. A look back that fails is skipped, not tried again.
 - Watching a bot ran on GitHub's Mac (TextEdit) and Windows (Notepad), never yet over a real link between two computers. Open menus are windows of their own and don't show in it.
-- The safety check with a real model (`TestCheckForReal`). Below Full, only the command is read, not a script it starts.
+- The safety check got all 11 cases right with the real Haiku on a Mac mini (`TestCheckForReal`, 27 December 2026, about 2 seconds each), but only those 11, once. Run it again when its prompt changes. Below Full, only the command is read, not a script it starts.
 - The screen tool ran on GitHub's Mac (TextEdit) and Windows (Notepad). Not with a real model, several monitors, games or web pages. Shortcuts and buttons without a name aren't recognised as sending.
 - Gmail can't send, only draft.
 - The Mac app isn't notarized, the Windows one isn't signed.

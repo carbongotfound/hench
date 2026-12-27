@@ -422,8 +422,27 @@ func keepUpdated() {
 		update.Unlock()
 		if since > time.Hour || since > 10*time.Minute && hub.windows("")+int(awayWindows.Load()) > 0 {
 			checkNow()
+			follow()
 		}
 	}
+}
+
+// follow gives a linked computer the version its main computer already runs. The user said yes to that one, and once is enough.
+func follow() {
+	road.Lock()
+	theirs := road.ver
+	road.Unlock()
+	update.Lock()
+	ready := update.ready
+	update.Unlock()
+	if linked() != nil && follows(ready, theirs, version) {
+		updateAction(in{Do: "now"})
+	}
+}
+
+// follows is a no to anything newer than what the main computer has: nobody said yes to that yet.
+func follows(ready, theirs, ours string) bool {
+	return ready != "" && ready == theirs && newer(theirs, ours)
 }
 
 func checkNow() error {

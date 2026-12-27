@@ -4,7 +4,6 @@ In order. Nothing here has a date. Whoever builds one: read `AGENTS.md` first, a
 
 ## Now
 
-- **Try the safety check with a real model.** `HENCH_CHECK=haiku go test -run TestCheckForReal -v .` on a computer where Claude Code is signed in. It has 11 cases with a right answer. Wrong ones: fix the words in `check.go` first, a bigger model second.
 - **Apple's own certificate** ($99 a year). Only for the "not opened" warning, the permissions survive updates without it.
 
 ## Next
@@ -25,5 +24,6 @@ A computer of the bots' own in the cloud, a Share button, accounts, or anything 
 
 ## Done
 
+- The safety check tried with the real Haiku: all 11 cases right.
 - 0.2.0 (in beta): autonomy levels, the safety check, permissions that survive updates, watching a bot use the screen, files that open inside Hench.
 - 0.1.0: the launch.

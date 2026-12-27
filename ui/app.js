@@ -120,36 +120,39 @@ export async function putIn(section, bots) { for (const b of bots) await api('bo
 export const behind = () => [st.here.update, mainNext(), st.here.hostVersion].filter(v => v && oldVersion(st.here.version, v)).sort((a, b) => oldVersion(a, b) ? 1 : -1)[0] || mainNext()
 // What the main computer has waiting. The page can still hold what it said before it started again, so its version decides.
 const mainNext = () => { const v = st.next?.ready || '', has = st.here.host ? st.here.hostVersion : st.here.version; return v && has && !oldVersion(has, v) ? '' : v }
-// Yes installs it on both computers: first the main one, which waits for its bots and starts again, then this one.
+// One yes is for all computers. The main one goes first, and the linked ones follow it by themselves (follow in update.go).
+const mainOld = v => !!(st.here.host && (mainNext() || st.here.hostVersion && oldVersion(st.here.hostVersion, v)))
 export const updateNow = async () => {
   const v = behind()
   if (!v) return
-  if (!st.here.host) await api('update', { do: 'now' })
-  else {
-    if (!st.here.update && oldVersion(st.here.version, v)) { note('Getting the update…'); try { await api('update', { do: 'check' }) } catch (x) { if (!mainNext()) throw x; note(x.message) } await freshHere() }
-    if (oldVersion(st.here.version, v)) { localStorage.installing = v; waitTill = 0 } // one yes is enough, also when the download here comes later
-    if (mainNext()) await api('update/main', { do: 'now' })
+  if (mainOld(v) && !mainNext()) { // this one heard of it first
+    note(`Getting it for ${host().name} too…`)
+    try { await api('update/main', { do: 'check' }) } catch (x) { note(`${host().name} couldn't get it: ${x.message}`) }
+    await load()
+  }
+  if (st.here.host && mainNext()) await api('update/main', { do: 'now' })
+  else if (oldVersion(st.here.version, v)) {
+    if (!st.here.update) { note('Getting the update…'); await api('update', { do: 'check' }) }
+    await api('update', { do: 'now' })
   }
   await load(); await freshHere(); drawUpdate()
 }
 const nudge = $('div', { cls: 'nudge', role: 'status' })
-let waved = '' // the version whose "Installing" was closed. It still installs
+let told = '', waved = '' // the version whose "Installing" was closed. It still installs
 function drawUpdate() {
-  const v = behind(), mine = oldVersion(st.here.version, v), main = mainNext(), stuck = !main && !st.here.update && st.here.updateErr, going = st.here.updating || main && st.next?.yes || localStorage.installing === v && !stuck, err = st.next?.err, why = err || st.here.updateErr
-  if (v && st.here.host && localStorage.installing === v && !st.next?.yes) { // the main computer is done, so now this one
-    if (main && err) { delete localStorage.installing; note(`${host().name} couldn't update: ${err}`) }
-    else if (!main && st.here.update && !Object.keys(st.runs).length) { delete localStorage.installing; api('update', { do: 'now' }).then(freshHere, x => note(x.message)) }
-  }
+  const v = behind(), mine = oldVersion(st.here.version, v), main = mainNext(), old = mainOld(v), auto = v && st.here.host && mine && !old, err = st.next?.err, why = err || st.here.updateErr
+  const going = st.here.updating || main && st.next?.yes || auto && !st.here.updateErr
+  if (auto && !st.here.follows && st.here.update && told !== v && !Object.keys(st.runs).length) { told = v; api('update', { do: 'now' }).then(freshHere, x => note(x.message)) } // up to 0.2.0-beta.8 it needs its window for that
   if (!v || !st.config?.ready || (going ? waved : localStorage.updateLater) === v) return nudge.remove()
-  const key = v + going + why + Object.values(st.runs).map(r => r.bot)
+  const key = v + going + auto + mine + why + Object.values(st.runs).map(r => r.bot)
   if (nudge.isConnected && nudge.dataset.key === key) return
   nudge.dataset.key = key
   const busy = [...new Set(Object.values(st.runs).map(r => bot(r.bot)?.name).filter(Boolean))]
   const guv = $('span', { cls: 'who' }, avatar(CREW[0].avatar))
   nudge.replaceChildren(guv, going
     ? $('div', {}, $('b', {}, 'Installing Hench ' + ver(v)), $('p', {}, busy.length ? `As soon as ${busy.length > 1 ? 'the bots are' : busy[0] + ' is'} done. It starts again by itself.` : 'Back in a few seconds.'), ib('x', 'Close. It still installs', () => { waved = v; drawUpdate() }, 'shut'))
-    : $('div', {}, $('b', {}, st.here.host && mine && !main ? `${st.here.name} still has ${ver(st.here.version)}` : st.here.host && !mine ? `${host().name} can get ${ver(v)}` : `Hench ${ver(v)} is out`),
-      $('p', {}, why ? 'Last try: ' + why : (!st.here.host ? 'Want to install it?' : mine && main ? `Want to install it on ${host().name} and ${st.here.name}?` : mine ? `${host().name} already has ${ver(v)}. Want it here too?` : `${st.here.name} already has it.`) + ' If a bot is busy it waits, then it starts again by itself.'),
+    : $('div', {}, $('b', {}, auto ? `${st.here.name} still has ${ver(st.here.version)}` : st.here.host && !mine ? `${host().name} can get ${ver(v)}` : `Hench ${ver(v)} is out`),
+      $('p', {}, why ? 'Last try: ' + why : (!mine ? `${st.here.name} already has it.` : st.computers.length > 1 ? 'Want to install it on all your computers?' : 'Want to install it?') + ' If a bot is busy it waits, then it starts again by itself.'),
       $('div', { cls: 'end' }, btn('Later', () => { localStorage.updateLater = v; drawUpdate() }, 'quiet'), btn('Install', go(updateNow), 'go'))))
   body.append(nudge)
 }
@@ -791,7 +794,7 @@ const on = {
     if (bot(st.cur)) { drawPill(); if (b === st.cur || bot(st.cur).members?.includes(b)) drawPage() }
     if (chat === st.cur) { drawBusy(); if (was !== !!state) comp.act?.() }
     if (!state) refresh()
-    if (nudge.isConnected || localStorage.installing) drawUpdate()
+    drawUpdate()
   },
   update: async () => { await load(); await freshHere() },
   sound: ({ what }) => { if (!localStorage[what === 'ask' ? 'noAskSound' : 'noDoneSound']) play(what) },
@@ -804,7 +807,7 @@ function listen() {
   const es = new EventSource('/api/events')
   es.onmessage = e => { const v = JSON.parse(e.data); on[v.type]?.(v) }
   es.onerror = () => { gone(true); if (es.readyState === 2) setTimeout(listen, 2500) } // a refused stream never tries again by itself
-  es.onopen = async () => { if (st.lost) { const v = st.version; gone(false); await load(); if (st.version !== v) return location.reload(); st.cur ? show(st.cur) : redraw() } } // missed updates: read everything again
+  es.onopen = async () => { if (st.lost) { const v = st.version; gone(false); await load(); if (st.version !== v) return location.reload(); st.cur ? show(st.cur) : redraw(); freshHere() } } // missed updates: read everything again
 }
 
 const lostBar = $('div', { cls: 'lost', role: 'status' })

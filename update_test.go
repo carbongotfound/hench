@@ -27,6 +27,26 @@ func TestNewer(t *testing.T) {
 	}
 }
 
+func TestFollows(t *testing.T) {
+	for _, x := range []struct {
+		ready, theirs, ours string
+		want                bool
+	}{
+		{"0.2.0", "0.2.0", "0.1.0", true},
+		{"0.2.0-beta.9", "0.2.0-beta.9", "0.2.0-beta.8", true},
+		{"", "0.2.0", "0.1.0", false},      // not here yet
+		{"0.3.0", "0.2.0", "0.1.0", false}, // nobody said yes to 0.3.0
+		{"0.2.0", "0.1.0", "0.1.0", false}, // the main one doesn't have it either
+		{"0.2.0", "0.2.0", "0.2.0", false},
+		{"0.1.0", "0.1.0", "0.2.0", false}, // never back
+		{"0.2.0", "", "0.1.0", false},      // not connected
+	} {
+		if got := follows(x.ready, x.theirs, x.ours); got != x.want {
+			t.Errorf("%+v: %v", x, got)
+		}
+	}
+}
+
 func TestSwapPutsBack(t *testing.T) {
 	d := t.TempDir()
 	at, next := filepath.Join(d, "Hench.exe"), filepath.Join(d, "Hench.new.exe")
