@@ -167,7 +167,7 @@ export function menu(x, y, items) {
     $('button', { cls: i[3] || '', role: 'menuitem', onclick: go(() => { m.hidePopover(); return i[2]() }) }, icon(i[0]), i[1])))
   m.addEventListener('toggle', e => { if (e.newState === 'closed') m.remove() })
   // Not popover: 'auto', which on a Mac counts letting go of the right button as a click outside.
-  const shut = e => { if (!m.contains(e.target)) { m.remove(); removeEventListener('pointerdown', shut, true); removeEventListener('blur', shut) } }
+  const shut = e => { if (e.type === 'blur' || !m.contains(e.target)) { m.remove(); removeEventListener('pointerdown', shut, true); removeEventListener('blur', shut) } }
   addEventListener('pointerdown', shut, true)
   addEventListener('blur', shut)
   m.addEventListener('keydown', e => {

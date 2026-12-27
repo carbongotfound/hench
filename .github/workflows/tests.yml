@@ -1,8 +1,8 @@
-# Only tests, on this branch only: no release, nothing to download, no certificate. The real one is build.yml on main.
+# Builds and tests a beta on this branch only. It comes out in the private repo, so what gets built here is locked and no release is made.
 name: tests
 on: { push: { branches: [tests] } }
 permissions: { contents: read }
-env: { GOFLAGS: -mod=vendor, HENCH_REAL: "" }
+env: { GOFLAGS: -mod=vendor }
 jobs:
   mac:
     runs-on: macos-latest
@@ -13,10 +13,35 @@ jobs:
         with: { go-version-file: go.mod, cache: false }
       - run: brew install --quiet makensis
       - run: go test -timeout 3m .
-      - run: ./build.sh
-      - run: HENCH_REAL=1 HENCH_SCREEN=$PWD/out/Hench.app/Contents/MacOS/HenchScreen go test -timeout 4m -run TestRealScreen -v .
+      - run: '[ -n "$HENCH_CERT" ] || { echo "HENCH_CERT is missing"; exit 1; }; ./build.sh'
+        env: { HENCH_CERT: "${{ secrets.HENCH_CERT }}" }
+      - run: go test -timeout 4m -run TestRealScreen -v .
+        env: { HENCH_REAL: "1", HENCH_SCREEN: "${{ github.workspace }}/out/Hench.app/Contents/MacOS/HenchScreen" }
+      - name: lock
+        env:
+          HENCH_CERT: "${{ secrets.HENCH_CERT }}"
+          PUB: |
+            -----BEGIN PUBLIC KEY-----
+            MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAltouHfDkc2TZ0/X6J5pa
+            ldzYSboFv4TdIyk6QaSvsOcU9j0jVcfTKll0I9rEOzAmmB76DvtR7Kk60B3HRedA
+            J5esoTNPuSpsab5cmftpouXRCv6AeRZxJKK4AODKI18+jIujrWK6K/DB8uylNTkr
+            Abhlem5hT0x2wWuecc3RdeOSGijqXuIVSP5MzoPlhrLKznn06SnXoKouuKK4wW0u
+            qA1+R4SsU0TPjbA9Ciq2bgyWMhQo3K+zmRHcjkamv5yAvfneZe8iz4nzfmb8XB2H
+            Sqc0Hx8A0DDaXiKTKv9qhaKqsvMZSB42z1tjjezwHGcUJ/korRjCfZsgQTCchK9V
+            SvV1LTG9I0ijAiSLA1PtjXegdRsgyl1wf6ha+TDrKiAYc0Ou09DPYZybKmGqaYaJ
+            TiKv/Kz3dvoCz7RGVJeaX3F7O0pSzaFDWqg3ZCLWXeXqzvRRYUafokZEmfs7rVAc
+            U5z2/63VoCGQE8J/pA3QcGtZ+fQwyzXy1Im1VAdFG3mvAgMBAAE=
+            -----END PUBLIC KEY-----
+        run: |
+          set -e; mkdir locked; export P=$(printf 'hench-build%s' "$HENCH_CERT" | shasum -a 256 | cut -d' ' -f1); echo "::add-mask::$P"
+          cd out; shasum -a 256 Hench-Setup.exe Hench.exe Hench.dmg Hench-Mac.zip | tee sums; tar cf /tmp/apps.tar sums Hench-Setup.exe Hench.exe Hench.dmg Hench-Mac.zip; rm sums; cd ..
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -salt -pass env:P -in /tmp/apps.tar -out locked/apps.enc
+          echo "$PUB" > /tmp/pub.pem; printf %s "$P" | openssl pkeyutl -encrypt -pubin -inkey /tmp/pub.pem -out locked/key.enc
       - run: sh test/mac.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: locked, path: locked, retention-days: 1 }
   windows:
+    needs: mac
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -24,11 +49,13 @@ jobs:
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod, cache: false }
       - run: go test -timeout 3m .
+      - uses: actions/download-artifact@v4
+        with: { name: locked, path: locked }
       - shell: bash
+        env: { HENCH_CERT: "${{ secrets.HENCH_CERT }}" }
         run: |
-          mkdir -p out; v=$(sed -n 's/^const version = "\(.*\)"/\1/p' main.go)
-          CGO_ENABLED=0 go build -trimpath -ldflags "-H windowsgui -s -w" -o out/Hench.exe .
-          n="/c/Program Files (x86)/NSIS/makensis.exe"; [ -f "$n" ] || choco install nsis -y --no-progress
-          MSYS_NO_PATHCONV=1 "$n" -V2 "-DVERSION=$v" "-DNUMBERS=${v%%-*}" win/setup.nsi
-      - run: $env:HENCH_REAL='1'; go test -timeout 4m -run TestRealScreen -v .
+          set -e; mkdir -p out; export P=$(printf 'hench-build%s' "$HENCH_CERT" | sha256sum | cut -d' ' -f1); echo "::add-mask::$P"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -pass env:P -in locked/apps.enc | tar xf - -C out; cd out && sha256sum -c sums
+      - run: go test -timeout 4m -run TestRealScreen -v .
+        env: { HENCH_REAL: "1" }
       - run: ./test/windows.ps1

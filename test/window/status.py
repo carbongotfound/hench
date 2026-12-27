@@ -23,6 +23,10 @@ try:
     seen=g.evaluate('seen'); print(seen); ok([x for x in seen if x][:4]==['dots','Looking through Downloads','Reading the invoices','Sorting your files'],'status line runs in order')
     t=g.inner_text('.log'); ok('sleep' not in t and 'steps' not in t and 'Ran ' not in t,'no commands left in the chat')
     g.locator('.msg:not(.me)').last.hover(); g.locator('.msg:not(.me) >> nth=-1 >> button[title=More]').click(); g.click('text=What it did'); g.wait_for_timeout(300); g.screenshot(path=O+'/4.png'); ok('Ran sleep 2' in g.inner_text('dialog'),'the details are still there under More')
+    g.keyboard.press('Escape'); g.click('.tile >> nth=0',button='right'); g.wait_for_selector('.menu'); g.evaluate("document.hasFocus=()=>false; dispatchEvent(new Event('blur'))"); g.wait_for_timeout(1500); ok(g.locator('.menu').count()==0,'an open menu closes when you go to another window')
+    look="()=>{const c=[...document.querySelectorAll('.av canvas')].sort((a,b)=>b.clientWidth-a.clientWidth)[0];return [c.toDataURL(),document.querySelector('.snow')?.style.backgroundPosition||'']}"
+    crew,snow=map(set,zip(*[(g.wait_for_timeout(300),g.evaluate(look))[1] for _ in range(8)])); ok(len(crew)>1 and (len(snow)>4 or not g.evaluate("document.documentElement.classList.contains('winter')")),f'still moves while another window has the focus ({len(crew)} poses, {len(snow)} snow steps)')
+    c=g.context.new_cdp_session(g); c.send('Performance.enable'); busy=lambda:{m['name']:m['value'] for m in c.send('Performance.getMetrics')['metrics']}['TaskDuration']; n=busy(); g.wait_for_timeout(5000); print('busy without focus: %.1f%% of a core'%((busy()-n)/5*100))
     b.close()
 finally: app.terminate(); llm.terminate()
 print('FAILED:',bad)
