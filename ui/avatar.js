@@ -129,7 +129,7 @@ export function frame(look, p) {
     const body = at(y, x) === 1
     out[y][x] = !body ? 'D' : at(y + 1, x) !== 1 || !at(y, x + 1) && at(y - 1, x) ? 'D' : (!at(y - 1, x) || !at(y - 1, x - 1)) && x < mid + 1 ? 'L' : 'B'
   }
-  const put = (y, x, c) => { if (y >= 0 && y < G && x >= 0 && x < G) out[y][x] = c }
+  const put = (y, x, c) => { if (y >= 0 && y < G && x >= 0 && x < G) out[y][x] = c; else cut++ }
   const stamp = (rows, y, x) => rows.forEach((r, i) => [...r].forEach((c, j) => c !== '.' && put(y + i, x + j, c)))
 
   // face. It leans with the row it's on

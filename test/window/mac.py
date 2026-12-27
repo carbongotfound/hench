@@ -2,7 +2,7 @@
 import subprocess,os,re,sys,threading,shutil,io,base64
 HERE=os.path.dirname(os.path.abspath(__file__))
 from playwright.sync_api import sync_playwright
-from common import hire
+from common import hire,SLICED
 from PIL import Image,ImageDraw,ImageFont
 O='/tmp/hench-pics/mac'; shutil.rmtree(O,ignore_errors=True); os.makedirs(O); bad=[]
 def ok(c,w): print(('PASS ' if c else 'FAIL ')+w); c or bad.append(w)
@@ -43,6 +43,9 @@ try:
     open(air+'eyes','w'); m.wait_for_function("()=>!document.querySelector('dialog .yes ~ .btn') && document.querySelectorAll('dialog .yes').length===2 && ![...document.querySelectorAll('dialog .btn')].some(b=>b.textContent==='Open')",timeout=6000); ok(True,'and notices the last switch'); m.click('dialog .closer')
     m.wait_for_selector('.glass img',timeout=9000); m.wait_for_timeout(1300); shot('6-watching'); peeks=lambda:os.path.getsize(air+'peeks'); ok('Guv on MacBook Air' in m.inner_text('.eye') and m.locator('.glass .av').is_visible() and peeks()>1,'the MacBook can be watched live, with the bot at the pointer')
     m.click('.eye .btn:text-is("Hide")'); m.wait_for_timeout(600); n=peeks(); m.wait_for_timeout(1300); ok(peeks()==n and not m.locator('.glass').count(),'hidden: no more pictures are taken'); m.click('.eye .btn:text-is("Watch")')
+    m.wait_for_selector('.glass img'); s=m.evaluate("import('/lib.js').then(l=>l.api('watch',(([chat,id])=>({chat,id}))(document.querySelector('.eye').dataset.key.split('|'))))"); cut=[]
+    for x,y in ((0,0),(1,0),(0,1),(1,1)): m.unroute('**/api/watch'); m.route('**/api/watch',lambda r,_,x=x,y=y:r.fulfill(json={**s,'x':x,'y':y})); m.wait_for_timeout(1300); cut+=m.evaluate(SLICED)
+    m.unroute('**/api/watch'); ok(not cut,f'and the bot stays whole in every corner of the picture {cut}')
     m.wait_for_selector('.pic img',timeout=15000); m.wait_for_selector('text=The shopping list is in Notes'); m.wait_for_timeout(700); shot('4-done'); ok(m.locator('.eye').count()==0,'and it goes when the job is done'); ok(m.locator('.card.open').count()==0 and 'Switched on' in m.inner_text('.card.mac'),'went on without anyone saying go, and showed the picture')
     api(m,'config',{'set':{'theme':'light'}}); m.wait_for_timeout(400); shot('5-light'); m.fill('.comp textarea','put my shopping list in notes on my macbook'); m.press('.comp textarea','Enter'); m.wait_for_selector('.glass img',timeout=9000); m.wait_for_timeout(900); shot('7-light'); m.click('.eye .btn:text-is("Stop")'); m.wait_for_function("()=>!document.querySelector('.eye, .busy')",timeout=4000); ok(True,'Stop stops the bot'); b.close()
 finally: [x.terminate() for x in apps]; llm.terminate()

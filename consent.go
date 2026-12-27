@@ -41,7 +41,7 @@ type sign struct {
 	worry
 }
 
-const start = `(^|[\s;|&(` + "`" + `])` // where a command can begin
+const start = `(^|[\s;|&(` + "`" + `]|sh\s+-\w*c\s+["'])` // where a command can begin
 
 // oneCmd runs to the end of one command, so a flag of the next one isn't taken for its own. A ; or & in quotes doesn't end it.
 const oneCmd = `(?:"[^"]*"|'[^']*'|\$\([^)]*\)|` + "`[^`]*`" + `|[\\^` + "`" + `][\s\S]|[^"';|&\n])*`
@@ -59,19 +59,15 @@ var tells = []sign{
 var webAddress = regexp.MustCompile(`(?i)https?://([^/\s'":]+)(:\d+)?`)
 
 // private is where passwords, keys and sessions sit. Work never needs them by accident.
-var private = regexp.MustCompile(`(?i)(^|[/\\"'\s=])(\.ssh|\.gnupg|\.aws|\.kube|\.netrc|keychains|login data|logins\.json|key4\.db|cookies(\.sqlite)?)([/\\"'\s]|$)`)
+var private = regexp.MustCompile(`(?i)(^|[/\\"'\s=])(\.ssh|\.gnupg|\.aws|\.kube|\.netrc|keychains|login data|logins\.json|key4\.db|cookies(\.sqlite)?)([/\\"'\s;|&)]|$)`)
 
-// weigh says what a command would do that needs a yes. The zero value means go ahead. A command can do several of these, and
+// weigh says what a command would do that needs a yes. The zero value means go ahead. It goes by the words, so weighFor takes out what only looks first. A command can do several of these, and
 // then the one that counts is what asks even with full autonomy.
 func weigh(cmd string) worry {
 	var all []worry
-	if private.MatchString(cmd) {
+	if keepsKeys(cmd) {
 		all = append(all, worry{"danger", "It opens a place where passwords and keys are kept.", false})
 	}
-	S.Lock()
-	dir := S.dir
-	S.Unlock()
-	rest := strings.NewReplacer(strings.ToLower(dir+"/files"), "", strings.ToLower(dir+`\files`), "").Replace(strings.ToLower(cmd))
 	local := true
 	hosts := webAddress.FindAllStringSubmatch(cmd, -1)
 	for _, h := range hosts {
@@ -81,7 +77,7 @@ func weigh(cmd string) worry {
 			all = append(all, worry{"danger", "It talks to Hench itself.", true})
 		}
 	}
-	if strings.Contains(rest, strings.ToLower(dir)) || regexp.MustCompile(`(appdata\S*|application support)[/\\]+"?hench`).MatchString(rest) {
+	if ownData(cmd) {
 		all = append(all, worry{"danger", "It opens Hench's own data.", true})
 	}
 	for i, s := range tells {
@@ -92,7 +88,7 @@ func weigh(cmd string) worry {
 	if len(all) == 0 {
 		return worry{}
 	}
-	keys := all[0].kind == "danger" && private.MatchString(cmd)
+	keys := all[0].kind == "danger" && keepsKeys(cmd)
 	for _, w := range all {
 		if w.hard || w.kind == "buy" {
 			return w

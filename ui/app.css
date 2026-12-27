@@ -260,7 +260,7 @@ details.steps summary:hover { color: var(--ink); }
 .busy .dots i:nth-child(3) { animation-delay: .4s; }
 @keyframes dot { 0%, 60%, 100% { opacity: .25; } 30% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .sweep, .busy .dots i { animation: none; } .sweep { color: var(--dim); background: none; } }
-.busy span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.busy .sweep { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .down { position: absolute; bottom: calc(100% + 12px); right: 28px; }
 .comp { flex: none; width: 100%; max-width: 860px; margin: 0 auto; padding: 0 28px 20px 92px; position: relative; }
 .box { border: 1px solid var(--ring); border-radius: 18px; background: var(--field); border-color: var(--ring); }

@@ -28,6 +28,15 @@ func TestWeigh(t *testing.T) {
 			if got := weigh(c).kind; got != want {
 				t.Errorf("%q: got %q, want %q", c, got, want)
 			}
+			for _, win := range []bool{false, true} {
+				if !win && strings.HasPrefix(c, "type ") { // only shows a file on Windows
+					continue
+				}
+				// taking out what only looks changes nothing about these
+				if got, _ := weighIn(c, win); got.kind != want {
+					t.Errorf("%q, windows %v: got %q, want %q", c, win, got.kind, want)
+				}
+			}
 		}
 	}
 	for _, x := range []struct {

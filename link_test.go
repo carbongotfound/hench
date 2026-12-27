@@ -120,7 +120,7 @@ func TestLink(t *testing.T) {
 		t.Fatal(string(b))
 	}
 	script := []struct{ say, tool, args string }{
-		{"list", "run", `{"cmd":"echo $HOME; cat here.txt # git push","on":"Windows PC"}`},
+		{"list", "run", `{"cmd":"echo $HOME; cat here.txt; git push 2>/dev/null || true","on":"Windows PC"}`},
 		{"note", "write", `{"path":"note.txt","text":"from the mini","on":"windows pc"}`},
 		{"fetch", "copy", `{"path":"~/here.txt","on":"Windows PC","to":"Mac mini"}`},
 		{"give", "copy", `{"path":"~/Downloads/here.txt","to":"Windows PC","dest":"~/copied.txt"}`},

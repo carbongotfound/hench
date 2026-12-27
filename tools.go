@@ -845,13 +845,19 @@ func (r *Run) tRun(a map[string]any) (string, error) {
 		}
 		dir = s.Path
 	}
-	w, inside, on := weigh(cmd), "", argStr(a, "on")
+	into := ""
+	if p := argStr(a, "dir"); p != "" { // from inside a folder with keys, a plain "cat config" is just as bad
+		into = "cd '" + strings.ReplaceAll(p, "'", "") + "'; "
+	}
+	w, does := weighFor(d, into+cmd)
+	does = strings.TrimPrefix(does, into)
+	inside, on := "", argStr(a, "on")
 	S.Lock()
 	alone := level(S.bot(r.Bot)) == 2
 	S.Unlock()
-	if alone {
+	if alone && does != "" { // a script that's only read or searched doesn't run
 		var hides worry
-		if inside, hides = r.insides(on, cmd, dir); w.kind == "" {
+		if inside, hides = r.insides(on, does, dir); w.kind == "" {
 			w = hides
 		}
 	}
@@ -896,7 +902,11 @@ func (r *Run) tWait(a map[string]any) (string, error) {
 	S.Lock()
 	asks := askRule(check)
 	S.Unlock()
-	if check != "" && (asks || weigh(check).kind != "") {
+	d, err := deviceNamed(argStr(a, "on"))
+	if err != nil {
+		return "", err
+	}
+	if w, _ := weighFor(d, check); check != "" && (asks || w.kind != "") {
 		return "", errors.New("check may only look at something, not change or send anything")
 	}
 	end, gap := time.Now().Add(time.Duration(secs)*time.Second), waitGap

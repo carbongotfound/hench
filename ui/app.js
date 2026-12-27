@@ -498,7 +498,7 @@ function glimpse(b, s) {
   img.src = 'data:image/jpeg;base64,' + s.pic
   me.className = 'av ' + mood(b)
   me.hidden = !inside
-  if (inside) me.style.cssText = `left:${s.x * 100}%;top:${s.y * 100}%`
+  if (inside) me.style.cssText = `left:min(${s.x * 100}%, 100% - 54px);top:clamp(8px, ${s.y * 100}%, 100% - 48px)` // at an edge it stays whole instead of right at the pointer
 }
 document.addEventListener('visibilitychange', () => { if (eye.isConnected) look() })
 function busyLine() {
