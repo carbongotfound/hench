@@ -23,6 +23,7 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf16"
+	"unicode/utf8"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -236,7 +237,9 @@ func screenDo(ctx context.Context, a Act) (Seen, error) {
 		}
 		s, err := h.do(ctx, a)
 		if err == nil {
-			s.PID = h.usedApp(a)
+			if a.Do != "what" {
+				s.PID = h.usedApp(a)
+			}
 		}
 		out <- res{s, err}
 	}:
@@ -353,7 +356,7 @@ func (h *hands) do(ctx context.Context, a Act) (Seen, error) {
 			if err != nil {
 				return Seen{}, err
 			}
-			moveTo(x, y)
+			glide(ctx, a.Who, x, y)
 		}
 		showSign(a)
 		n, flag := int32(-360), uint32(0x800)
@@ -368,12 +371,25 @@ func (h *hands) do(ctx context.Context, a Act) (Seen, error) {
 		mouse(flag, uint32(n), 0, 0)
 		return say(nil)
 	}
+	if a.Do == "move" && a.At != "" { // to a control, before it's pressed or filled in
+		el, err := h.control(a.At)
+		if err != nil {
+			return Seen{}, err
+		}
+		showSign(a)
+		r := rectOf(el, 43)
+		x, y := (r.left+r.right)/2, (r.top+r.bottom)/2
+		if m, _, _ := pMonitorAt.Call(uintptr(uint32(x))|uintptr(uint32(y))<<32, 0); r.right > r.left && m != 0 {
+			glide(ctx, a.Who, x, y)
+		}
+		return Seen{}, nil
+	}
 	x, y, err := h.at(a.X, a.Y)
 	if err != nil {
 		return Seen{}, err
 	}
 	showSign(a)
-	moveTo(x, y)
+	glide(ctx, a.Who, x, y)
 	time.Sleep(40 * time.Millisecond)
 	tap := func(down, up uint32) {
 		mouse(down, 0, 0, 0)
@@ -401,8 +417,9 @@ func (h *hands) do(ctx context.Context, a Act) (Seen, error) {
 		}
 		mouse(down, 0, 0, 0)
 		time.Sleep(60 * time.Millisecond)
-		for i := int32(1); i <= 24 && ctx.Err() == nil; i++ {
-			moveTo(x+(tx-x)*i/24, y+(ty-y)*i/24)
+		for i := 1; i <= 30 && ctx.Err() == nil; i++ { // straight, it may be a line that's drawn, but it slows down where it lets go
+			t := 1 - math.Pow(1-float64(i)/30, 2)
+			moveTo(x+int32(math.Round(float64(tx-x)*t)), y+int32(math.Round(float64(ty-y)*t)))
 			time.Sleep(12 * time.Millisecond)
 		}
 		time.Sleep(60 * time.Millisecond)
@@ -722,6 +739,23 @@ func (h *hands) find(a Act) (Seen, error) {
 }
 
 // control finds one by the id find gave it, or by its name in the front window.
+// shownWindows is every window there is right now but the bot's own, also the ones without a title, like menus.
+func shownWindows() string {
+	found.Lock()
+	defer found.Unlock()
+	found.hs = nil
+	pEnumWindows.Call(found.cb, 0)
+	var s strings.Builder
+	for _, h := range found.hs {
+		var pid uint32
+		pWindowPID.Call(h, uintptr(unsafe.Pointer(&pid)))
+		if v, _, _ := pVisible.Call(h); v != 0 && pid != uint32(os.Getpid()) {
+			fmt.Fprintf(&s, "%x ", h)
+		}
+	}
+	return s.String()
+}
+
 func (h *hands) control(id string) (com, error) {
 	if el := h.ids[strings.ToLower(id)]; el != nil {
 		var pid int32
@@ -796,6 +830,9 @@ func (h *hands) what(a Act) (Seen, error) {
 	s := Seen{App: w.app, Window: w.title, Own: w.own()}
 	if el != nil {
 		s.Role, s.Name, s.Secret = kindOf(intOf(el, 21)), strOf(el, 23), intOf(el, 35) != 0
+	}
+	if !s.Own {
+		s.PID = int(w.pid)
 	}
 	if w.admin {
 		return s, errors.New("that app runs as administrator, so Windows doesn't let anything click in it. Close it and open it normally")
@@ -1021,7 +1058,7 @@ func encode(px []byte, w, h int32, quality int) ([]byte, error) {
 func (h *hands) usedApp(a Act) int {
 	w := front()
 	switch a.Do {
-	case "idle", "what", "bye":
+	case "idle", "bye":
 		return 0
 	case "find", "see":
 		w, _ = windowNamed(a.At)
@@ -1058,7 +1095,9 @@ func peek(ctx context.Context, a Act) (Seen, error) {
 }
 
 func peekAt(pid int) (Seen, error) {
-	for _, w := range openWindows() {
+	ws := openWindows()
+	wins := shownWindows()
+	for _, w := range ws {
 		hung, _, _ := pHung.Call(w.h)
 		small, _, _ := pIsIconic.Call(w.h)
 		if int(w.pid) != pid || w.own() || hung != 0 || small != 0 {
@@ -1090,7 +1129,7 @@ func peekAt(pid int) (Seen, error) {
 		pic, err := encode(px, pw, ph, 60)
 		var p [2]int32
 		pCursorPos.Call(uintptr(unsafe.Pointer(&p)))
-		return Seen{Pic: pic, PX: float64(p[0]-f.left) / float64(bw), PY: float64(p[1]-f.top) / float64(bh)}, err
+		return Seen{Pic: pic, Wins: wins, PX: float64(p[0]-f.left) / float64(bw), PY: float64(p[1]-f.top) / float64(bh)}, err
 	}
 	return Seen{}, nil
 }
@@ -1135,7 +1174,20 @@ func moveTo(x, y int32) {
 	pSetCursor.Call(uintptr(x), uintptr(y))
 }
 
+func glide(ctx context.Context, who string, x, y int32) {
+	var p [2]int32
+	pCursorPos.Call(uintptr(unsafe.Pointer(&p)))
+	secs, at := trip(who, p[0], p[1], x, y)
+	n := int(secs * 100)
+	for i := 1; i < n && ctx.Err() == nil; i++ {
+		moveTo(at(float64(i) / float64(n)))
+		time.Sleep(10 * time.Millisecond)
+	}
+	moveTo(x, y)
+}
+
 func typeText(ctx context.Context, s string) error {
+	wait := pace(utf8.RuneCountInString(s))
 	for _, c := range strings.ReplaceAll(s, "\r\n", "\n") {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -1153,7 +1205,7 @@ func typeText(ctx context.Context, s string) error {
 		if err := send(in...); err != nil {
 			return err
 		}
-		time.Sleep(4 * time.Millisecond)
+		time.Sleep(wait)
 	}
 	return nil
 }

@@ -7,7 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -113,9 +117,10 @@ type Seen struct {
 	Eyes   bool   `json:"eyes,omitempty"`
 	Err    string `json:"err,omitempty"`
 
-	PID int     `json:"pid,omitempty"` // the app a step was in, for peek
-	PX  float64 `json:"px,omitempty"`  // peek: where the pointer is in the picture, 0 to 1
-	PY  float64 `json:"py,omitempty"`
+	PID  int     `json:"pid,omitempty"` // the app a step was in, for peek
+	PX   float64 `json:"px,omitempty"`  // peek: where the pointer is in the picture, 0 to 1
+	PY   float64 `json:"py,omitempty"`
+	Wins string  `json:"wins,omitempty"` // peek: every window there is, so a menu or box that opens counts
 }
 
 var screenTool = Tool{"screen", "Use apps on the screen when no command or connected app can do it. open an app, find lists controls with ids, then press, set or read them. see takes a picture, xy are its pixels. End with see and show, to check it and show the user.",
@@ -197,6 +202,7 @@ func (a Act) do(ctx context.Context) (Seen, error) {
 	if err := handsOff(ctx); err != nil {
 		return Seen{}, err
 	}
+	pid := 0
 	if a.Do != "open" && a.Do != "focus" && a.Do != "move" && a.Do != "scroll" {
 		w, err := screenDo(ctx, Act{Do: "what", At: a.At, Text: a.Do, X: a.X, Y: a.Y})
 		if err != nil || w.Need != "" {
@@ -208,10 +214,127 @@ func (a Act) do(ctx context.Context) (Seen, error) {
 		if kind := a.risk(w); kind != "" && !a.Sure {
 			return Seen{Hold: kind, What: w.button()}, nil
 		}
+		pid = w.PID
+	}
+	was := Seen{}
+	if points[a.Do] { // first the pointer goes there: one sees what's next, and a button lighting up under it is no answer yet
+		m := a
+		if m.Do = "move"; a.Do != "press" && a.Do != "set" {
+			m.At = ""
+		}
+		if s, err := screenDo(ctx, m); err != nil || s.Need != "" {
+			return s, err
+		}
+	}
+	if answers[a.Do] && pid > 0 {
+		was, _ = peek(ctx, Act{Do: "peek", PID: pid})
 	}
 	s, err := screenDo(ctx, a)
 	lastAct = time.Now()
+	if err == nil && s.Need == "" && len(was.Pic) > 0 && still(ctx, pid, was, a.Do == "type") {
+		s.Text += ". But nothing in that window changed, so it may not have worked. Look with see before you go on. If it didn't, try another way, not the same again"
+	}
 	return s, err
+}
+
+var (
+	points  = map[string]bool{"press": true, "set": true, "click": true, "double": true, "right": true, "drag": true}
+	answers = map[string]bool{"press": true, "click": true, "double": true, "right": true, "type": true}
+)
+
+// still says whether an app looks exactly the way it did, also after giving it a second. The pictures stay on that computer and are gone after this.
+func still(ctx context.Context, pid int, was Seen, typed bool) bool {
+	for i := range 3 {
+		if i > 0 {
+			select {
+			case <-time.After(400 * time.Millisecond):
+			case <-ctx.Done():
+				return false
+			}
+		}
+		now, err := peek(ctx, Act{Do: "peek", PID: pid})
+		if err != nil || now.Wins != was.Wins || !unmoved(was.Pic, now.Pic, typed) {
+			return false
+		}
+	}
+	return true
+}
+
+// unmoved compares two small pictures. A tick in a box is a change. A thin upright bar isn't, that's the cursor in a text field blinking,
+// except right after typing.
+func unmoved(a, b []byte, typed bool) bool {
+	if bytes.Equal(a, b) {
+		return true
+	}
+	x, err1 := jpeg.Decode(bytes.NewReader(a))
+	y, err2 := jpeg.Decode(bytes.NewReader(b))
+	if err1 != nil || err2 != nil || x.Bounds() != y.Bounds() {
+		return false
+	}
+	n, r, at := 0, x.Bounds(), image.Rectangle{}
+	for v := r.Min.Y; v < r.Max.Y; v++ {
+		for u := r.Min.X; u < r.Max.X; u++ {
+			p, q := color.GrayModel.Convert(x.At(u, v)).(color.Gray).Y, color.GrayModel.Convert(y.At(u, v)).(color.Gray).Y
+			if max(p, q)-min(p, q) > 24 {
+				n++
+				at = at.Union(image.Rect(u, v, u+1, v+1))
+			}
+		}
+	}
+	return n < 4 || !typed && at.Dx() <= 6 && at.Dy() >= 2*at.Dx() && at.Dy() <= 60
+}
+
+// trip is how the pointer gets somewhere: it swings wide, never the same way twice, goes a little too far and settles on the spot.
+// How wide and how far is up to the bot. It's there to be watched and gives menus time to open. It isn't a disguise: clicks and keys
+// have no made-up hesitation, and it ends on the exact spot. mac/screen.swift has the same.
+func trip(who string, ax, ay, bx, by int32) (secs float64, at func(u float64) (int32, int32)) {
+	dx, dy := float64(bx-ax), float64(by-ay)
+	far := math.Hypot(dx, dy)
+	if far < 4 {
+		return 0, func(float64) (int32, int32) { return bx, by }
+	}
+	mine := 0.0
+	for _, c := range []byte(who) {
+		mine = math.Mod(mine*31+float64(c), 9973)
+	}
+	luck := func(n float64) float64 { // 0 to 1, the same for the same trip
+		_, f := math.Modf(math.Abs(math.Sin(n)) * 43758.5453)
+		return f
+	}
+	here := float64(ax) + float64(ay)*3 + float64(bx)*7 + float64(by)*13
+	top, low := float64(min(ay, by)), max(ay, by)
+	wide := min(far*(.3+.25*luck(mine+2)+.2*luck(here+1)), 320)
+	under := top < 140 || low < 500 && luck(here+2) < .5 // below the line instead of over it: the top edge opens menus, the bottom one the Dock
+	if !under {
+		wide = min(wide, (top-40)*1.3)
+	}
+	if under != (dx < 0) {
+		wide = -wide
+	}
+	// two handles, neither in the middle nor as strong as the other, so the arc leans to one side
+	a1, a2, s1, s2 := .1+.3*luck(here+3), .55+.35*luck(here+4), .45+.75*luck(here+5), .15+.75*luck(here+6)
+	past := min(far*.05, 26) * (.35 + .8*luck(mine+3)) / far
+	return min(.2+far/3200, .55) * (.9 + .25*luck(here+7)), func(u float64) (int32, int32) {
+		if u >= 1 {
+			return bx, by
+		}
+		t := min(u/.86, 1)
+		t = 1 - math.Pow(1-math.Pow(t, 1.5), 2.4)
+		over := 0.0
+		if u > .55 {
+			over = past * math.Pow(math.Sin(math.Pi*(u-.55)/.45), 2)
+		}
+		p := func(from, d, side float64) float64 { // a cubic Bezier
+			return from + 3*(1-t)*(1-t)*t*(d*a1+side*s1) + 3*(1-t)*t*t*(d*a2+side*s2) + t*t*t*d + d*over
+		}
+		x, y := p(float64(ax), dx, dy*wide/far), p(float64(ay), dy, -dx*wide/far)
+		return int32(math.Round(x)), int32(math.Round(max(y, min(top, 40))))
+	}
+}
+
+// pace is the time between two letters: short text at a speed one can follow, long text as fast as apps can take it.
+func pace(letters int) time.Duration {
+	return min(max(2500*time.Millisecond/time.Duration(max(letters, 1)), 4*time.Millisecond), 22*time.Millisecond)
 }
 
 // button is what a step presses, in words.

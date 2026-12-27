@@ -20,6 +20,7 @@ struct Seen: Codable {
     var secret, own, hands, eyes: Bool?
     var idle, pid: Int?
     var px, py: Double?
+    var wins: String?
 }
 struct Fail: Error { let msg: String, need: String?; init(_ m: String, need n: String? = nil) { msg = m; need = n } }
 
@@ -336,6 +337,7 @@ func what(_ a: Act) throws -> Seen {
     var pid: pid_t = 0
     if let e, AXUIElementGetPid(e, &pid) == .success, let a = NSRunningApplication(processIdentifier: pid) { it = a }
     var s = Seen(app: it?.localizedName ?? "", window: it.map(title) ?? "")
+    s.pid = it.map { Int($0.processIdentifier) }
     let path = it?.executableURL?.path ?? ""
     s.own = it?.bundleIdentifier == "app.hench" || path.contains("/Hench.app/") || path.hasSuffix("/HenchWindow")
     if let i = e.flatMap(info) {
@@ -395,13 +397,15 @@ func peek(_ a: Act) throws -> Seen {
     try needEyes()
     guard let pid = a.pid, pid > 0 else { return Seen() }
     let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    // but for the bot's own: a menu or box that opens counts as something happening
+    let wins = all.filter { ($0[kCGWindowOwnerName as String] as? String)?.hasPrefix("Hench") != true }.compactMap { $0[kCGWindowNumber as String] as? Int }.sorted().map(String.init).joined(separator: " ")
     for w in all where w[kCGWindowOwnerPID as String] as? Int == pid && w[kCGWindowLayer as String] as? Int == 0 {
         guard let id = w[kCGWindowNumber as String] as? Int, let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b), r.width > 40, r.height > 40 else { continue }
         let file = NSTemporaryDirectory() + "hench-\(UUID().uuidString).jpg"
         defer { try? FileManager.default.removeItem(atPath: file) }
         sh("/usr/sbin/screencapture", ["-x", "-o", "-t", "jpg", "-l", "\(id)", file])
         let p = cursor()
-        return Seen(pic: try jpeg(file, min(1000, max(r.width, r.height)), 0.55).0, px: (p.x - r.minX) / r.width, py: (p.y - r.minY) / r.height)
+        return Seen(pic: try jpeg(file, min(1000, max(r.width, r.height)), 0.55).0, px: (p.x - r.minX) / r.width, py: (p.y - r.minY) / r.height, wins: wins)
     }
     return Seen()
 }
@@ -450,18 +454,56 @@ func mouse(_ type: CGEventType, _ p: CGPoint, _ b: CGMouseButton = .left, clicks
     if type == .leftMouseDown || type == .rightMouseDown { buttonDown = b } else if type == .leftMouseUp || type == .rightMouseUp { buttonDown = nil }
     e.post(tap: .cghidEventTap)
 }
-func glide(_ to: CGPoint, _ secs: Double, _ type: CGEventType = .mouseMoved, _ b: CGMouseButton = .left) {
-    let a = cursor(), n = max(1, Int(secs * 60))
+var whose = ""  // the bot this step is for
+/// It swings wide, never the same way twice, goes a little too far and settles. trip in screen.go says why, and is the same.
+func glide(_ to: CGPoint) {
+    let a = cursor(), dx: Double = to.x - a.x, dy: Double = to.y - a.y, far: Double = hypot(dx, dy)
+    guard far >= 4 else { mouse(.mouseMoved, to, from: a); return }
+    var mine: Double = 0
+    for c in whose.utf8 { mine = fmod(mine * 31 + Double(c), 9973) }
+    func luck(_ n: Double) -> Double { fmod(abs(sin(n)) * 43758.5453, 1) }
+    let here: Double = a.x.rounded() + a.y.rounded() * 3 + to.x.rounded() * 7 + to.y.rounded() * 13
+    let top: Double = min(a.y, to.y), low: Double = max(a.y, to.y)
+    let part: Double = 0.3 + 0.25 * luck(mine + 2) + 0.2 * luck(here + 1)
+    var wide: Double = min(far * part, 320)
+    let under = top < 140 || (low < 500 && luck(here + 2) < 0.5)
+    if !under { wide = min(wide, (top - 40) * 1.3) }
+    if under != (dx < 0) { wide = -wide }
+    let a1: Double = 0.1 + 0.3 * luck(here + 3), a2: Double = 0.55 + 0.35 * luck(here + 4)
+    let s1: Double = 0.45 + 0.75 * luck(here + 5), s2: Double = 0.15 + 0.75 * luck(here + 6)
+    let past: Double = min(far * 0.05, 26) * (0.35 + 0.8 * luck(mine + 3)) / far
+    let secs: Double = min(0.2 + far / 3200, 0.55) * (0.9 + 0.25 * luck(here + 7))
+    let n = max(2, Int(secs * 100))
     var prev = a
     for i in 1...n {
-        let t = Double(i) / Double(n), p = CGPoint(x: a.x + (to.x - a.x) * t, y: a.y + (to.y - a.y) * t)
-        mouse(type, p, b, from: prev)
+        let u: Double = Double(i) / Double(n), run: Double = pow(min(u / 0.86, 1), 1.5)
+        let t: Double = 1 - pow(1 - run, 2.4), r: Double = 1 - t
+        let one: Double = 3 * r * r * t, two: Double = 3 * r * t * t, three: Double = t * t * t  // a cubic Bezier
+        let over: Double = u > 0.55 ? past * pow(sin(Double.pi * (u - 0.55) / 0.45), 2) : 0
+        func at(_ from: Double, _ d: Double, _ side: Double) -> Double {
+            let first: Double = one * (d * a1 + side * s1), second: Double = two * (d * a2 + side * s2)
+            return from + first + second + (three + over) * d
+        }
+        var p = to
+        if i < n { p = CGPoint(x: at(a.x, dx, dy * wide / far), y: max(at(a.y, dy, -dx * wide / far), min(top, 40))) }
+        mouse(.mouseMoved, p, from: prev)
         prev = p
         nap(secs / Double(n))
     }
 }
+/// Straight, it may be a line that's drawn, but it slows down where it lets go.
+func pull(_ to: CGPoint, _ b: CGMouseButton) {
+    let a = cursor()
+    var prev = a
+    for i in 1...30 {
+        let t = 1 - pow(1 - Double(i) / 30, 2), p = i == 30 ? to : CGPoint(x: a.x + (to.x - a.x) * t, y: a.y + (to.y - a.y) * t)
+        mouse(b == .right ? .rightMouseDragged : .leftMouseDragged, p, b, from: prev)
+        prev = p
+        nap(0.013)
+    }
+}
 func click(_ p: CGPoint, _ b: CGMouseButton = .left, count: Int = 1) {
-    glide(p, 0.08)
+    glide(p)
     for i in 1...count {
         mouse(b == .right ? .rightMouseDown : .leftMouseDown, p, b, clicks: Int64(i)); nap(0.05)
         mouse(b == .right ? .rightMouseUp : .leftMouseUp, p, b, clicks: Int64(i)); nap(0.05)
@@ -498,6 +540,7 @@ func press(_ names: [String], _ secs: Double) throws {
 }
 
 func type(_ s: String) throws {
+    let wait = min(max(2.5 / Double(max(s.count, 1)), 0.008), 0.022)  // pace in screen.go
     for ch in s {
         if ch.isNewline { try press(["enter"], 0); continue }
         if ch == "\t" { try press(["tab"], 0); continue }
@@ -508,7 +551,7 @@ func type(_ s: String) throws {
             e?.keyboardSetUnicodeString(stringLength: u.count, unicodeString: u)
             e?.post(tap: .cghidEventTap)
         }
-        nap(0.008)
+        nap(wait)
     }
 }
 
@@ -622,6 +665,7 @@ func showSign(_ a: Act) {
 // ---- one step ----
 
 func run(_ a: Act) throws -> Seen {
+    whose = a.who ?? ""
     let name = [a.at, a.text].compactMap { $0 }.first { !$0.isEmpty } ?? ""
     switch a.do {
     case "idle":
@@ -676,23 +720,29 @@ func run(_ a: Act) throws -> Seen {
         showSign(a)
         for c in (a.text ?? "").split(separator: ",") { try press(c.split(separator: "+").map(String.init), a.secs ?? 0); nap(0.04) }
     case "scroll":
-        if (a.x ?? 0) != 0 || (a.y ?? 0) != 0 { glide(try place(a.x, a.y), 0.08) }
+        if (a.x ?? 0) != 0 || (a.y ?? 0) != 0 { glide(try place(a.x, a.y)) }
         showSign(a)
         let (y, x): (Int32, Int32) = ["up": (6, 0), "left": (0, 6), "right": (0, -6)][a.text ?? ""] ?? (-6, 0)
         CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 2, wheel1: y, wheel2: x, wheel3: 0)?.post(tap: .cghidEventTap)
+    case "move" where a.at?.isEmpty == false:  // to a control, before it's pressed or filled in
+        let p = center(try control(a.at))
+        showSign(a)
+        var n: UInt32 = 0
+        if let p, CGGetDisplaysWithPoint(p, 0, nil, &n) == .success, n > 0 { glide(p) }
+        return Seen()
     case "move", "click", "double", "right", "drag":
         let p = try place(a.x, a.y)
         showSign(a)
         switch a.do {
-        case "move": glide(p, 0.1)
+        case "move": glide(p)
         case "click": click(p)
         case "double": click(p, count: 2)
         case "right": click(p, .right)
         default:
             let to = try place(a.tox, a.toy), b: CGMouseButton = a.text == "right" ? .right : .left
-            glide(p, 0.08)
+            glide(p)
             mouse(b == .right ? .rightMouseDown : .leftMouseDown, p, b, clicks: 1); nap(0.05)
-            glide(to, 0.4, b == .right ? .rightMouseDragged : .leftMouseDragged, b); nap(0.05)
+            pull(to, b); nap(0.05)
             mouse(b == .right ? .rightMouseUp : .leftMouseUp, to, b, clicks: 1)
         }
     default: throw Fail("this Hench can't do that yet: \(a.do)")
@@ -752,7 +802,7 @@ Thread.detachNewThread {
             do {
                 let a = try JSONDecoder().decode(Act.self, from: Data(line.utf8))
                 s = try run(a)
-                s.pid = usedApp(a)
+                if a.do != "what" { s.pid = usedApp(a) }
             } catch {
                 let f = error as? Fail
                 s = f?.need == nil ? Seen(err: f?.msg ?? "\(error)") : Seen(text: f?.msg, need: f?.need)

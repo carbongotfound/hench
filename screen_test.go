@@ -3,11 +3,16 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"image"
+	"image/draw"
 	"image/jpeg"
+	"math"
 	"os"
 	"os/exec"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -55,6 +60,77 @@ func TestScreenRules(t *testing.T) {
 }
 
 // GitHub runs this on a real Mac and a real Windows machine: write in an editor the way a bot would, and read it back.
+// The pointer ends exactly where it should, in a curve one can see, slower towards the end and away from the top edge, and no two bots move alike.
+func TestTrip(t *testing.T) {
+	for _, x := range [][4]int32{{100, 500, 900, 600}, {900, 600, 100, 500}, {500, 900, 520, 200}, {500, 200, 480, 900}, {10, 10, 1900, 1000}, {1900, 1000, 10, 10}, {-1500, 300, 200, 400}, {5, 500, 5, 501}, {300, 300, 300, 300}, {400, 400, 430, 410}} {
+		secs, at := trip("Guv", x[0], x[1], x[2], x[3])
+		if secs > .64 {
+			t.Fatal(x, secs)
+		}
+		if a, b := at(1); a != x[2] || b != x[3] {
+			t.Fatal(x, a, b)
+		}
+		far := func(ax, ay, bx, by int32) float64 { return math.Hypot(float64(bx-ax), float64(by-ay)) }
+		if secs == 0 {
+			continue
+		}
+		px, py, wide := x[0], x[1], 0.0
+		var steps []float64
+		for i := 1; i <= 60; i++ {
+			a, b := at(float64(i) / 60)
+			if b < min(x[1], x[3], 40) || far(x[0], x[1], a, b) > 1.35*far(x[0], x[1], x[2], x[3])+3 { // the top edge, or off on its own
+				t.Fatal(x, i, a, b)
+			}
+			wide = max(wide, math.Abs(float64(x[2]-x[0])*float64(b-x[1])-float64(x[3]-x[1])*float64(a-x[0]))/far(x[0], x[1], x[2], x[3]))
+			steps, px, py = append(steps, far(px, py, a, b)), a, b
+		}
+		if d := far(x[0], x[1], x[2], x[3]); d > 200 && (wide < d*.06 && wide < 40 || slices.Max(steps) < 5*steps[59]) {
+			t.Fatal("too straight, or it doesn't slow down: ", x, wide, steps)
+		}
+	}
+	paths := map[string]bool{}
+	for _, who := range []string{"Guv", "Tube", "Snoop"} {
+		for _, y := range []int32{600, 640, 700} {
+			_, at := trip(who, 100, 900, 1200, y)
+			s := ""
+			for i := range 20 {
+				a, b := at(float64(i) / 20)
+				s += fmt.Sprintf("%d,%d ", a, b-int32(float64(y-900)*float64(a-100)/1100)) // how far beside the straight line
+			}
+			paths[s] = true
+		}
+	}
+	if len(paths) != 9 {
+		t.Fatal("they all look the same: ", len(paths))
+	}
+	if pace(1) != 22*time.Millisecond || pace(500) != 5*time.Millisecond || pace(20000) != 4*time.Millisecond || pace(0) <= 0 {
+		t.Fatal(pace(1), pace(500), pace(20000))
+	}
+}
+
+func TestUnmoved(t *testing.T) {
+	pic := func(w, h int) []byte {
+		m := image.NewRGBA(image.Rect(0, 0, 300, 200))
+		draw.Draw(m, m.Bounds(), image.White, image.Point{}, draw.Src)
+		draw.Draw(m, image.Rect(101, 60, 101+w, 60+h), image.Black, image.Point{}, draw.Src)
+		var b bytes.Buffer
+		jpeg.Encode(&b, m, &jpeg.Options{Quality: 55})
+		return b.Bytes()
+	}
+	for _, x := range []struct {
+		w, h  int
+		typed bool
+		want  bool
+	}{{0, 0, false, true}, {1, 18, false, true}, {2, 22, false, true}, {2, 22, true, false}, {9, 9, false, false}, {60, 20, false, false}, {1, 150, false, false}} {
+		if got := unmoved(pic(0, 0), pic(x.w, x.h), x.typed); got != x.want {
+			t.Errorf("%+v: %v", x, got)
+		}
+	}
+	if unmoved(pic(0, 0), nil, false) {
+		t.Error("a window that's gone is a change")
+	}
+}
+
 func TestRealScreen(t *testing.T) {
 	if os.Getenv("HENCH_REAL") == "" {
 		t.Skip("needs a real screen")
@@ -132,7 +208,23 @@ func TestRealScreen(t *testing.T) {
 	}
 	os.WriteFile("out/screen-app.jpg", pic.Pic, 0644)
 	c, _ = jpeg.DecodeConfig(bytes.NewReader(pic.Pic))
+	step(Act{Do: "move", X: c.Width / 3, Y: c.Height / 2})
+	if p, _ := (Act{Do: "peek", PID: pic.PID}).do(ctx); math.Abs(p.PX-1./3) > .03 || math.Abs(p.PY-.5) > .03 {
+		t.Fatal("the pointer ended somewhere else: ", p.PX, p.PY)
+	}
+	const dead = "nothing in that window changed"
 	step(Act{Do: "click", X: c.Width / 2, Y: c.Height / 2})
+	if s := step(Act{Do: "type", Text: "x"}); strings.Contains(s.Text, dead) {
+		t.Fatal("it typed, and that shows: " + s.Text)
+	}
+	if s := step(Act{Do: "right", X: c.Width / 2, Y: c.Height / 2}); strings.Contains(s.Text, dead) {
+		t.Fatal("a menu opened: " + s.Text)
+	}
+	step(Act{Do: "key", Text: "esc"})
+	step(Act{Do: "click", X: c.Width / 2, Y: c.Height / 2})
+	if s := step(Act{Do: "click", X: c.Width / 2, Y: c.Height / 2}); !strings.Contains(s.Text, dead) { // the cursor is there already
+		t.Error("nothing happened, and nobody said so: " + s.Text)
+	}
 	step(Act{Do: "double", X: c.Width / 8, Y: c.Height / 2})
 	step(Act{Do: "scroll", Text: "down", X: c.Width / 2, Y: c.Height / 2})
 	time.Sleep(time.Second)

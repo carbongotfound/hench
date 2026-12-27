@@ -304,3 +304,38 @@ for l in sys.stdin:
 		t.Fatal("opened a switch that doesn't exist")
 	}
 }
+
+// A click on something dead isn't an "ok". One that opens a menu, or an app that answers late, is.
+func TestDeadClick(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("TestRealScreen does this for real")
+	}
+	dir := t.TempDir()
+	fake, log := filepath.Join(dir, "hand"), filepath.Join(dir, "log")
+	os.WriteFile(fake, []byte(`#!/usr/bin/env python3
+import sys,json,os
+L='`+log+`'
+for l in sys.stdin:
+    a=json.loads(l); d=a['do']; open(L,'a').write(d+' '); done=open(L).read(); at=a.get('at','')
+    after=done.count('peek') if d=='peek' else 0; hit='press' in done
+    mode=open('`+dir+`/mode').read()
+    r={'idle':{'idle':99999},'what':{'role':'button','name':'Save','app':'Mail','pid':7},'peek':{'pic':'YQ==','wins':'1 2'}}.get(d,{'text':'ok','pid':7})
+    if d=='peek' and hit and mode=='menu': r['wins']='1 2 3'
+    if d=='peek' and hit and mode=='late' and after>2: r['pic']='Yg=='
+    if d=='peek' and mode=='blind': r={}
+    print(json.dumps(r),flush=True)
+`), 0755)
+	t.Setenv("HENCH_SCREEN", fake)
+	defer func() { hand.drop(); eye.drop() }()
+	for mode, dead := range map[string]bool{"dead": true, "menu": false, "late": false, "blind": false} {
+		os.Remove(log)
+		os.WriteFile(filepath.Join(dir, "mode"), []byte(mode), 0644)
+		s, err := Act{Do: "press", At: "e1"}.do(t.Context())
+		if err != nil || strings.Contains(s.Text, "nothing in that window changed") != dead {
+			t.Errorf("%s: %q %v", mode, s.Text, err)
+		}
+		if b, _ := os.ReadFile(log); !strings.HasPrefix(string(b), "idle what move peek press ") {
+			t.Errorf("%s: %s", mode, b)
+		}
+	}
+}
