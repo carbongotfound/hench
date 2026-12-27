@@ -410,7 +410,7 @@ func handler(mux http.Handler) http.Handler {
 
 // openable files start in their own program. Anything else, above all programs and scripts, is only shown in its folder.
 var openable = map[string]bool{".pdf": true, ".txt": true, ".md": true, ".csv": true, ".json": true, ".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true,
-	".docx": true, ".xlsx": true, ".pptx": true, ".html": true, ".mp4": true, ".mp3": true, ".wav": true, ".zip": true}
+	".docx": true, ".xlsx": true, ".pptx": true, ".html": true, ".mp4": true, ".mov": true, ".m4v": true, ".webm": true, ".mkv": true, ".m4a": true, ".mp3": true, ".wav": true, ".zip": true}
 
 func same(a, b string) bool { return b != "" && subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
 
@@ -585,8 +585,8 @@ func library(q *http.Request) (any, error) {
 				kind := "file"
 				if f.Page != "" {
 					kind = "page"
-				} else if strings.HasPrefix(f.Mime, "image/") {
-					kind = "image"
+				} else if t, _, _ := strings.Cut(f.Mime, "/"); t == "image" || t == "video" {
+					kind = t
 				}
 				out = append(out, map[string]any{"kind": kind, "name": f.Name, "page": f.Page, "size": f.Size, "t": m.T, "id": m.ID, "n": n})
 			}
@@ -625,7 +625,11 @@ func serveFile(w http.ResponseWriter, q *http.Request) {
 		path = f.Path
 	}
 	// Whatever a bot made runs walled off: no network, no cookies, no access to Hench.
-	w.Header().Set("Content-Security-Policy", "sandbox allow-scripts allow-forms; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data:")
+	if strings.EqualFold(filepath.Ext(path), ".pdf") { // the browser's PDF viewer refuses to run in a sandbox, and has its own
+		w.Header().Set("Content-Type", "application/pdf")
+	} else {
+		w.Header().Set("Content-Security-Policy", "sandbox allow-scripts allow-forms; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data:")
+	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Name", url.QueryEscape(filepath.Base(path)))
 	if q.FormValue("save") != "" {

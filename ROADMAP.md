@@ -25,5 +25,5 @@ A computer of the bots' own in the cloud, a Share button, accounts, or anything 
 
 ## Done
 
-- 0.2.0 (in beta): autonomy levels, the safety check, permissions that survive updates, watching a bot use the screen.
+- 0.2.0 (in beta): autonomy levels, the safety check, permissions that survive updates, watching a bot use the screen, files that open inside Hench.
 - 0.1.0: the launch.

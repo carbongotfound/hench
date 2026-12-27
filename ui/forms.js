@@ -377,9 +377,9 @@ function macs() {
     }
     draw(); setTimeout(look)
     return box
-  }), $('p', { cls: 'hint' }, 'Only you can flip these, macOS wants it that way. Once they\'re on they stay on, also after an update.'))
+  }), $('p', { cls: 'hint' }, 'macOS asks you, and only you can flip these. Press Open System Settings in its popup. Once they\'re on they stay on, also after an update.'))
 }
-const CAPS = [[100000, 'Low'], [400000, 'Normal'], [1500000, 'High'], [0, 'No limit']]
+export const CAPS = [[100000, 'Low'], [400000, 'Normal'], [1500000, 'High'], [0, 'No limit']]
 const TABS = {
   general: ['gear', 'General', (re, ready = st.here.update || st.next?.ready) => [
     gr('You', null, bx(
@@ -424,10 +424,6 @@ const TABS = {
     st.config.providers.length > 0 && gr('Connected', null, bx(st.config.providers.map(p => ln(p.name, [CLAUDE.find(m => m[0] === p.model)?.[1].split(',')[0] || p.model || 'its default model', p.cheap && 'summaries by ' + p.cheap, p.image && 'pictures by ' + p.image].filter(Boolean).join(' · '), p.id === st.config.default ? $('span', { style: 'color:var(--dim)' }, 'Default') : btn('Make default', async () => { await cfg({ default: p.id }); re() }, 'quiet'), ib('edit', 'Edit', () => editProvider(p, KINDS.find(k => k.url && k.url === p.url), re), 's'))))),
     gr(st.config.providers.length ? 'Connect another' : 'Connect one', null, kindGrid(re)),
     gr('Web search', null, bx(ln('Brave Search key', 'Optional. Without it bots use DuckDuckGo, which sometimes blocks automated searches.', $('input', { cls: 'in', style: 'width:40%', type: 'password', value: st.config.searchKey, placeholder: 'Paste a key', autocomplete: 'off', 'aria-label': 'Brave Search key', onchange: go(async e => { await cfg({ searchKey: e.target.value.trim() }); note('Saved') }) }))))]],
-  usage: ['gauge', 'Usage limits', () => [
-    gr('Your Claude plan', null, bx(planRow('5-hour limit', '', st.plan.session), planRow('Weekly limit', '', st.plan.week)),
-      $('p', { cls: 'hint' }, st.plan.t ? `As of ${when(st.plan.t)}. Everything you do with this plan counts, not only Hench.` : st.config.providers.some(p => p.kind === 'claude-cli') ? `Shows up after a bot's next answer. Still empty? Update Claude Code on ${host().name}.` : 'Only for bots that run on Claude Code. Other AIs show it on their own website.')),
-    gr('Routines', null, bx(ln('Daily limit for routines', st.config.dayCap ? 'They use your AI plan while you\'re away. Past this they pause until tomorrow, so there\'s some left for you. Your chats don\'t count, and one-time routines always run.' : 'They use your AI plan while you\'re away, and nothing stops them.', sel('Daily limit for routines', CAPS.some(c => c[0] === st.config.dayCap) ? CAPS : [...CAPS, [st.config.dayCap, 'Custom']], st.config.dayCap, v => cfg({ dayCap: +v })))))]],
   bot: ['bot', 'Bot', re => [
     gr('Memory every bot shares', act('Add', () => addFact()), bx(st.facts.some(f => f.shared) ? st.facts.filter(f => f.shared).reverse().map(factRow) : ln('Empty so far', 'Bots save what they learn about you here.')), $('p', { cls: 'hint' }, 'What a bot learns about its own job stays with that bot: open it and pick Knows.')),
     gr('Import', null, bx(ln('Import memory from another AI', 'ChatGPT, Claude, Grok or anything else', btn('Start import', () => {
@@ -475,7 +471,7 @@ const pct = w => w.resets <= Date.now() ? 0 : Math.round(w.used * 100)
 export const planSays = () => [st.plan.session && pct(st.plan.session) + '% of your 5-hour limit used', st.plan.week && pct(st.plan.week) + '% of your weekly limit'].filter(Boolean).join(', ')
 // The limit worth a warning above the message box, or nothing: the fullest one from 80% on, and the one that takes longest when both are used up.
 export const nearLimit = () => [['5-hour limit', st.plan.session], ['weekly limit', st.plan.week]].filter(([, w]) => w && w.resets > Date.now() && w.used >= .8).sort(([, a], [, b]) => b.used - a.used || b.resets - a.resets)[0]
-function planRow(name, sub, w) {
+export function planRow(name, sub, w) {
   const over = w && w.resets <= Date.now(), used = w ? pct(w) : 0
   return ln(name, !w ? sub : over ? 'Just started over' : (used >= 100 ? 'All used up. ' : used >= 85 ? 'Almost full. ' : '') + 'Starts over ' + when(w.resets),
     $('span', { cls: 'fill', role: 'meter', 'aria-label': name, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': used }, $('i', { style: `width:${used}%` })), $('span', { cls: 'pct' }, w ? used + '%' : ''))

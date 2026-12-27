@@ -1,7 +1,7 @@
 // The full page of one bot: everything about how it works and what it knows.
 import { $, api, go, when, icon, ib, btn, askText, confirmBox, menu, gr, bx, ln, act, sw, sel, note, pickFile } from './lib.js'
-import { st, bot, load, face, factRow, addFact, botSet, botMenu, openPage, shareBot, drawPage } from './app.js'
-import { settings as openSettings, planSays, newBot, editRoutine, routineMenu, EFFORTS, CLAUDE, LEVELS, sureFree } from './forms.js'
+import { st, bot, host, load, face, factRow, addFact, botSet, botMenu, openPage, shareBot, drawPage } from './app.js'
+import { settings as openSettings, planSays, planRow, CAPS, newBot, editRoutine, routineMenu, EFFORTS, CLAUDE, LEVELS, sureFree } from './forms.js'
 import { apps, skill, dropSkill } from './apps.js'
 import { CREW } from './crew.js'
 
@@ -27,7 +27,7 @@ export function botPage(b) {
       ln('Runs on', '', sel('Runs on', [['', `Default (${def?.name || 'none yet'})`], ...st.config.providers.map(p => [p.id, p.name])], b.provider, v => set({ provider: v, model: '' }))),
       ln('Model', prov?.kind === 'claude-cli' ? 'Smaller models use up your plan slower.' : '', prov?.kind === 'claude-cli' ? sel('Model', [['', own], ...CLAUDE], b.model, v => set({ model: v })) : [text('Model', b.model, v => set({ model: v }), { placeholder: own, list: 'bot-models' }), list]),
       ln('Effort', 'How long it thinks before answering. More effort uses up your plan faster.', sel('Effort', EFFORTS, b.effort, v => set({ effort: v }))),
-      prov?.kind === 'claude-cli' && st.plan.week && ln('Your plan', planSays(), btn('Limits', () => openSettings('usage'))))),
+      prov?.kind === 'claude-cli' && st.plan.week && ln('Your plan', planSays(), btn('Limits', () => openPage('usage'))))),
     gr('Apps', act('Connect apps', () => apps()), bx($('button', { cls: 'ln', onclick: () => apps('mine') }, icon('plug'), $('span', { cls: 'x' }, $('b', {}, st.config.apps.length ? st.config.apps.filter(a => !a.off).map(a => a.name).join(', ') || 'All switched off' : 'Nothing connected yet'), $('small', {}, 'Your bots share the same apps'))))),
     gr('Your computers', act('Add folder', async () => { const p = await askText('Folder', '', 'Paste the full path, like C:\\Users\\you\\Documents\\school', 'Add'); if (p) await set({ folders: [...(b.folders || []), p.replace(/^"|"$/g, '')] }) }), bx(
       ln('Autonomy', { careful: LEVELS[0][1], auto: LEVELS[1][1], free: LEVELS[2][1], off: 'No access to your computers outside its own folder.' }[b.access] || 'Set for all bots in Settings, Permissions', sel('Autonomy', [['ask', 'Like the others'], ['careful', 'Careful'], ['auto', 'Relaxed'], ['free', 'Full'], ['off', 'Own folder only']], b.access, async v => { if (v === 'free' && !await sureFree(b.name)) return drawPage(); await set({ access: v }) })),
@@ -54,5 +54,9 @@ export function botPage(b) {
       tries.length > 0 && gr('Ideas', null, bx(tries.map(([name, w, what]) => ln(name, spoken(w), btn('Set up', () => editRoutine(b, { name, when: w, do: what })))))),
     ]
   }
-  return $('div', { cls: 'in-page' }, tab === 'knowledge' ? knowledge() : tab === 'routines' ? routines() : settings())
+  const usage = () => [
+    gr('Your Claude plan', null, bx(planRow('5-hour limit', '', st.plan.session), planRow('Weekly limit', '', st.plan.week)),
+      $('p', { cls: 'hint' }, st.plan.t ? `As of ${when(st.plan.t)}. Everything you do with this plan counts, not only Hench.` : st.config.providers.some(p => p.kind === 'claude-cli') ? `Shows up after a bot's next answer. Still empty? Update Claude Code on ${host().name}.` : 'Only for bots that run on Claude Code. Other AIs show it on their own website.')),
+    gr('Routines', null, bx(ln('Daily limit for routines', st.config.dayCap ? 'They use your AI plan while you\'re away. Past this they pause until tomorrow, so there\'s some left for you. Your chats don\'t count, and one-time routines always run.' : 'They use your AI plan while you\'re away, and nothing stops them.', sel('Daily limit for routines', CAPS.some(c => c[0] === st.config.dayCap) ? CAPS : [...CAPS, [st.config.dayCap, 'Custom']], st.config.dayCap, v => api('config', { set: { dayCap: +v } }).then(load)))))]
+  return $('div', { cls: 'in-page' }, tab === 'usage' ? usage() : tab === 'knowledge' ? knowledge() : tab === 'routines' ? routines() : settings())
 }

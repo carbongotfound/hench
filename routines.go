@@ -345,7 +345,7 @@ func fire(id, payload string, test bool) {
 	rec := RunRec{T: time.Now().UnixMilli(), State: "running"}
 	_, once := nextRun(c.When, time.Now()) // a time that's over: it only gets this one turn
 	if !test && once == nil && limit > 0 && S.spentToday() > limit {
-		rec.State, rec.Note = "skipped", "routines reached their daily limit. It's in Settings, Usage limits"
+		rec.State, rec.Note = "skipped", "routines reached their daily limit. It's under Usage"
 		record(id, rec, false)
 		return
 	}

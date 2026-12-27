@@ -66,7 +66,7 @@ The brain only listens on Tailscale and Meshnet addresses (port 4647). A code wo
 - **Stay on slow jobs.** An upload or a render? They wait, and say so when it's finished. Ask "how far is it?" meanwhile and you get an answer.
 - **Routines.** "Every weekday at 8, tell me what's due." Or watch a page or a file and only speak up when it changes.
 - **Apps.** GitHub, Gmail, Calendar, Drive, Sheets, Notion, Linear and more, plus anything with an MCP server. An app only says it works after Hench has tried it.
-- **Help with themselves.** Ask a bot how to set something up in Hench and it links the exact setting. Ask how much of your Claude plan is left and it knows, or look under Settings, Usage limits. From 80% on you get a warning above the message box.
+- **Help with themselves.** Ask a bot how to set something up in Hench and it links the exact setting. Ask how much of your Claude plan is left and it knows, or look under Usage, next to its settings. From 80% on you get a warning above the message box.
 
 <details><summary>About the Google apps</summary>
 

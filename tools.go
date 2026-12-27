@@ -1147,6 +1147,12 @@ func (r *Run) tAsk(a map[string]any) (string, error) {
 
 // ---- results ----
 
+func init() { // Windows and Linux don't always know these
+	for ext, t := range map[string]string{".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".wav": "audio/wav", ".pdf": "application/pdf"} {
+		mime.AddExtensionType(ext, t)
+	}
+}
+
 func fileInfo(p string) (File, error) {
 	st, err := os.Stat(p)
 	if err != nil {

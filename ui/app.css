@@ -202,7 +202,9 @@ details.steps summary:hover { color: var(--ink); }
 .files { display: flex; flex-wrap: wrap; gap: 10px; margin: 6px 0; max-width: 100%; }
 .pic { max-width: 100%; border: 1px solid var(--ring); display: block; }
 .pic:hover { border-color: var(--ink); }
-.pic img { display: block; max-width: 440px; max-height: 330px; }
+.pic img, .pic video { display: block; max-width: 440px; max-height: 330px; }
+.vid { position: relative; overflow: hidden; min-width: 160px; min-height: 90px; background: #000; }
+.vid svg.i { position: absolute; inset: 0; margin: auto; width: 52px; height: 52px; padding: 13px; border-radius: 50%; background: #000a; color: #fff; }
 .file { display: flex; align-items: center; gap: 12px; border: 1px solid var(--ring); padding: 10px 16px 10px 12px; max-width: 360px; min-width: 210px; }
 .file:hover { border-color: var(--ink); }
 .file span { min-width: 0; }
@@ -446,7 +448,16 @@ button.step { text-decoration: underline; text-decoration-color: var(--dim); tex
 .view header span { flex: 1; }
 .view iframe { flex: 1; border: 0; background: #fff; }
 .view .imgbox { flex: 1; min-height: 0; display: grid; place-items: center; padding: 16px; }
-.view img { max-width: 100%; max-height: 100%; object-fit: contain; min-height: 0; }
+.view img, .view video { max-width: 100%; max-height: 100%; object-fit: contain; min-height: 0; }
+.view .imgbox:has(iframe) { padding: 0; }
+.view .imgbox iframe { width: 100%; height: 100%; }
+.view video { background: #000; border-radius: var(--r); }
+.view audio { width: min(560px, 100%); }
+.view .read { flex: 1; min-height: 0; overflow: auto; padding: 20px 24px; user-select: text; }
+.view .read pre { font: 14.5px/1.55 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.view .read .bub { --code: var(--tile); background: none; padding: 0; max-width: 780px; margin: 0 auto; }
+.view .read .hint { margin-bottom: 14px; }
+.view .cant { display: grid; gap: 14px; justify-items: center; text-align: center; margin: auto; }
 .rowbox { display: flex; align-items: center; gap: 10px; border: 1px solid var(--ring); padding: 10px 14px; }
 .rowbox .x { flex: 1; min-width: 0; }
 .item { display: flex; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--ring); }

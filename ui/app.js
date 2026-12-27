@@ -275,17 +275,17 @@ export function redraw() {
   if (st.cur && !bot(st.cur)) return show(order()[0]?.id || '')
   drawRail(); drawPill(); drawPage(); paint(bot(st.cur)); drawLimit()
 }
-const PAGE_OF = { setup: 'settings', knows: 'knowledge', files: 'files', routines: 'routines' }, APPS_OF = { apps: 'all', skills: 'mine', templates: 'templates' }
+const PAGE_OF = { setup: 'settings', knows: 'knowledge', files: 'files', routines: 'routines', usage: 'usage' }, APPS_OF = { apps: 'all', skills: 'mine', templates: 'templates' }
 document.addEventListener('place', e => { const k = e.detail; PAGE_OF[k] ? openPage(PAGE_OF[k]) : APPS_OF[k] ? apps(APPS_OF[k]) : settings(k) }) // a link in a bot's message, see help.go
 export function openPage(tab) { st.page = tab; drawPill(); drawPage(); page.scrollTop = 0 }
-const TABS = [['', 'Chat'], ['routines', 'Routines'], ['settings', 'Bot settings']], PAGES = [['settings', 'Setup'], ['knowledge', 'Knows'], ['files', 'Files']]
+const TABS = [['', 'Chat'], ['routines', 'Routines'], ['settings', 'Bot settings'], ['usage', 'Usage']], PAGES = [['settings', 'Setup'], ['knowledge', 'Knows'], ['files', 'Files']]
 const tabs = (list, on, cls) => $('div', { cls: 'tabs ' + cls, role: 'tablist' }, list.map(([k, t]) => $('button', { role: 'tab', 'aria-selected': String(on === k), cls: on === k ? 'on' : '', onclick: () => openPage(k) }, t)))
 function drawPill() {
   const b = bot(st.cur)
   pill.style.display = b ? '' : 'none'
   if (!b) return
   pill.replaceChildren($('h1', {}, b.name), $('small', {}, sub(b)),
-    b.group ? tabs([TABS[0], PAGES[2]], st.page, '') : tabs(TABS, PAGES.some(([k]) => k === st.page) ? 'settings' : st.page, ''))
+    b.group ? tabs([TABS[0], PAGES[2], TABS[3]], st.page, '') : tabs(TABS, PAGES.some(([k]) => k === st.page) ? 'settings' : st.page, ''))
 }
 let width = innerWidth, trail = [], spot = -1
 addEventListener('resize', () => { if ((width > 760) !== (innerWidth > 760)) { drawRail(); drawPill() } width = innerWidth })
@@ -329,11 +329,29 @@ function cardView(m) {
     open && c.options?.length > 0 && [$('div', { cls: 'row' }, c.options.map(o => btn(o, () => send('', o)))), $('div', { cls: 'row' }, i, $('button', { cls: 'btn' }, 'Send'))])
 }
 const src = (m, n) => `/file?chat=${st.cur}&id=${m.id || m}&n=${n}`
+// What opens inside Hench. The rest, like Word and zip, opens in its own program.
+const KINDS = { image: 'png jpg jpeg gif webp bmp avif svg', video: 'mp4 m4v mov webm', audio: 'mp3 wav m4a ogg flac', pdf: 'pdf', text: 'txt md csv tsv json jsonl log xml yaml yml toml ini srt vtt js ts jsx tsx css py go sh ps1 bat sql swift java c h cpp cs rb php lua luau rs' }
+const kindOf = name => { const x = /\.([a-z0-9]+)$/i.exec(name)?.[1].toLowerCase(); return x && Object.keys(KINDS).find(k => KINDS[k].split(' ').includes(x)) }
+const openFile = (f, id, n) => f.page ? viewer(f.page, id, n, true) : kindOf(f.name) ? viewer(f.name, id, n) : api('open', { chat: st.cur, id, n })
+const READ = 512 << 10 // enough to read, and a huge log doesn't choke the window
+function inside(kind, title, url, open) {
+  const cant = why => box.replaceChildren($('div', { cls: 'cant' }, $('p', {}, why), btn('Open it in its own app', open)))
+  const box = $('div', { cls: kind === 'text' ? 'read' : 'imgbox' })
+  if (kind === 'video' || kind === 'audio') box.append($(kind, { src: url, controls: true, autoplay: true, onerror: () => cant("This one doesn't play in here.") }))
+  else if (kind === 'pdf') box.append($('iframe', { src: url, title }))
+  else if (kind === 'text') fetch(url, { headers: { Range: `bytes=0-${READ - 1}` } }).then(async r => {
+    if (!r.ok && r.status !== 416) throw 0 // 416: the file is empty
+    const t = r.ok ? await r.text() : '', more = +/\/(\d+)$/.exec(r.headers.get('Content-Range') || '')?.[1] > READ
+    box.replaceChildren(more ? $('p', { cls: 'hint' }, 'This is only the start, the file is long.') : '', /\.md$/i.test(title) ? $('div', { cls: 'bub' }, md(t)) : $('pre', {}, t || 'This file is empty.'))
+  }).catch(() => cant("Couldn't read this one. It may be gone."))
+  else box.append($('img', { src: url, alt: title, onerror: () => cant("Couldn't show this one. It may be gone.") }))
+  return box
+}
 export function viewer(title, id, n, page) {
   const chat = st.cur, url = src(id, n)
   const here = st.here.host ? 'Save to Downloads' : 'Show in folder', frame = page && $('iframe', { src: url, title }), d = dialog('view', $('header', {}, $('span', {}, title),
-    ib('out', page ? 'Open in your browser' : 'Open', () => api('open', { chat, id, n })), ib('folder', here, () => api('open', { chat, id, n, on: true })), ib('x', 'Close', () => d.close())),
-    frame ? (frame.setAttribute('sandbox', 'allow-scripts allow-forms'), frame) : $('div', { cls: 'imgbox' }, $('img', { src: url, alt: title })))
+    ib('out', page ? 'Open in your browser' : 'Open in its own app', () => api('open', { chat, id, n })), ib('folder', here, () => api('open', { chat, id, n, on: true })), ib('x', 'Close', () => d.close())),
+    frame ? (frame.setAttribute('sandbox', 'allow-scripts allow-forms'), frame) : inside(kindOf(title), title, url, go(() => api('open', { chat, id, n }))))
   if (!page) return
   const hear = go(async e => { // a page may only ask for a routine by name, and the person confirms
     if (e.source !== frame.contentWindow || typeof e.data?.run !== 'string') return
@@ -345,8 +363,10 @@ export function viewer(title, id, n, page) {
   d.addEventListener('close', () => removeEventListener('message', hear))
 }
 function fileView(m, f, n) {
-  if (f.mime?.startsWith('image/') && f.mime !== 'image/svg+xml') return $('button', { cls: 'pic', title: f.name, onclick: () => viewer(f.name, m.id, n) }, $('img', { src: src(m, n), alt: f.name, loading: 'lazy' }))
-  return $('button', { cls: 'file', title: f.name, onclick: go(() => f.page ? viewer(f.page, m.id, n, true) : api('open', { chat: st.cur, id: m.id, n })), oncontextmenu: e => { e.preventDefault(); menu(e.clientX, e.clientY, [['out', 'Open', () => api('open', { chat: st.cur, id: m.id, n })], ['folder', st.here.host ? 'Save to Downloads' : 'Show in folder', () => api('open', { chat: st.cur, id: m.id, n, on: true })]]) } },
+  const kind = kindOf(f.name), at = { title: f.name, onclick: go(() => openFile(f, m.id, n)), oncontextmenu: e => { e.preventDefault(); menu(e.clientX, e.clientY, [['out', f.page ? 'Open in your browser' : 'Open in its own app', () => api('open', { chat: st.cur, id: m.id, n })], ['folder', st.here.host ? 'Save to Downloads' : 'Show in folder', () => api('open', { chat: st.cur, id: m.id, n, on: true })]]) } }
+  if (kind === 'image' && !/\.svg$/i.test(f.name)) return $('button', { cls: 'pic', ...at }, $('img', { src: src(m, n), alt: f.name, loading: 'lazy' }))
+  if (kind === 'video') return $('button', { cls: 'pic vid', 'aria-label': 'Play ' + f.name, ...at }, $('video', { src: src(m, n) + '#t=0.1', preload: 'metadata', muted: true, tabIndex: -1 }), icon('play'))
+  return $('button', { cls: 'file', ...at },
     icon(f.page ? 'page' : 'file'), $('span', {}, $('b', {}, f.page || f.name), $('small', {}, f.page ? 'Page' : size(f.size))))
 }
 const who = id => id === 'me' ? 'You' : bot(id)?.name || 'Deleted bot'
@@ -367,7 +387,7 @@ function msgView(m, prev) {
     (m.text || m.files) && $('div', { cls: 'tools' }, m.from !== 'me' && ib('smile', 'React', e => { const r = e.currentTarget.getBoundingClientRect(); const mm = menu(r.left, r.bottom + 4, [$('div', { cls: 'em' }, ['👍', '👎', '❤️', '😂', '🔥', '👀'].map(x => $('button', { onclick: go(() => { mm.hidePopover(); return api('react', { chat: st.cur, id: m.id, text: x }) }) }, x)))]) }, 's'),
       ib('reply', 'Reply', () => { st.quote = m; drawComp() }, 's'),
       ib('more', 'More', e => { const r = e.currentTarget.getBoundingClientRect(); menu(r.left, r.bottom + 4, [m.text && ['copy', 'Copy', () => copy(m.text)], own(m.steps).length > 0 && ['list', 'What it did', () => dialog('', $('div', { cls: 'pad did' }, $('h2', {}, 'What it did'), $('div', { cls: 'steps' }, stepRows(m))))], $('p', { cls: 'hint', style: 'margin:4px 11px 6px' }, new Date(m.t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }))]) }, 's')))
-  e.querySelectorAll('.bub a[data-file]').forEach(a => { a.onclick = go(x => { x.preventDefault(); return api('open', { chat: st.cur, id: m.id, n: +a.dataset.file }) }) })
+  e.querySelectorAll('.bub a[data-file]').forEach(a => { a.onclick = go(x => { x.preventDefault(); return openFile(m.files[a.dataset.file], m.id, +a.dataset.file) }) })
   return e
 }
 const stepRows = m => own(m.steps).map(s => $('div', { cls: s.ok ? '' : 'no' }, $('span', {}, s.what + (s.ok ? '' : ' (not done)'))))
@@ -568,7 +588,7 @@ function drawLimit() {
   const [name, w] = claude && nearLimit() || [], key = w && [name, Math.round(w.resets / 36e5), w.used >= 1 ? 3 : w.used >= .95 ? 2 : 1].join()
   if (!w || localStorage.limitSeen === key) return limit.remove()
   limitT = setTimeout(drawLimit, Math.min(w.resets - Date.now() + 1000, 2e9))
-  limit.replaceChildren(icon('gauge'), $('span', {}, $('b', {}, w.used >= 1 ? `Your ${name} is used up.` : `${Math.round(w.used * 100)}% of your ${name} is used.`), ' Starts over ' + when(w.resets) + '.'), act('See limits', () => settings('usage')), ib('x', 'Hide this', () => { localStorage.limitSeen = key; drawLimit() }, 's'))
+  limit.replaceChildren(icon('gauge'), $('span', {}, $('b', {}, w.used >= 1 ? `Your ${name} is used up.` : `${Math.round(w.used * 100)}% of your ${name} is used.`), ' Starts over ' + when(w.resets) + '.'), act('See limits', () => openPage('usage')), ib('x', 'Hide this', () => { localStorage.limitSeen = key; drawLimit() }, 's'))
   comp.prepend(limit)
 }
 async function attach(list) {
@@ -624,10 +644,10 @@ function libraryBox(b) {
   const name = x => x.kind === 'link' ? x.name.replace(/^https?:\/\/(www\.)?/, '') : x.page || x.name
   const draw = () => {
     const now = new Date().setHours(0, 0, 0, 0), groups = { Today: [], 'This week': [], Older: [] }
-    for (const x of all) if ((!kind || x.kind === kind) && name(x).toLowerCase().includes(q)) groups[x.t >= now ? 'Today' : x.t >= now - 6 * 864e5 ? 'This week' : 'Older'].push(x)
+    for (const x of all) if ((!kind || x.kind === kind || kind === 'image' && x.kind === 'video') && name(x).toLowerCase().includes(q)) groups[x.t >= now ? 'Today' : x.t >= now - 6 * 864e5 ? 'This week' : 'Older'].push(x)
     const some = Object.entries(groups).filter(([, l]) => l.length)
-    list.replaceChildren(...some.length ? some.map(([g, l]) => gr(g, null, bx(l.map(x => $('button', { cls: 'ln', title: x.name + ', ' + when(x.t), onclick: go(() => x.kind === 'link' ? api('open', { text: x.name }) : x.kind === 'file' ? api('open', { chat: b.id, id: x.id, n: x.n }) : viewer(name(x), x.id, x.n, x.kind === 'page')) },
-      x.kind === 'image' ? $('img', { cls: 'th', src: src(x.id, x.n), alt: '', loading: 'lazy' }) : $('span', { cls: 'th' }, icon(x.kind)), $('span', { cls: 'x' }, $('b', {}, name(x)))))))) : [$('p', { cls: 'hint none' }, all.length ? 'Nothing here matches.' : 'Pages, pictures, files and links from this chat show up here.')])
+    list.replaceChildren(...some.length ? some.map(([g, l]) => gr(g, null, bx(l.map(x => $('button', { cls: 'ln', title: x.name + ', ' + when(x.t), onclick: go(() => x.kind === 'link' ? api('open', { text: x.name }) : openFile(x, x.id, x.n)) },
+      x.kind === 'image' ? $('img', { cls: 'th', src: src(x.id, x.n), alt: '', loading: 'lazy' }) : $('span', { cls: 'th' }, icon(x.kind === 'video' ? 'play' : x.kind)), $('span', { cls: 'x' }, $('b', {}, name(x)))))))) : [$('p', { cls: 'hint none' }, all.length ? 'Nothing here matches.' : 'Pages, pictures, files and links from this chat show up here.')])
   }
   api('library/' + b.id).then(l => { all = l || []; draw() }, x => note(x.message))
   return $('div', { cls: 'lib' }, find('Search ' + b.name + "'s files", v => { q = v; draw() }), chips(kinds, '', k => { kind = k; draw() }), list)
@@ -644,7 +664,7 @@ export function palette(only) {
   if (document.querySelector('.pal')) return
   const input = $('input', { placeholder: only ? 'Find in this chat' : 'Find a bot, a message or an action', 'aria-label': 'Search' }), list = $('div', { cls: 'list' })
   let items = [], at = 0, t, seq = 0
-  const acts = [['New bot', 'plus', () => newBot(), 'Ctrl+N'], ['New group chat', 'people', newGroup, 'Ctrl+Shift+N'], ['Check for updates', 'down', () => settings('updates')], ['Settings', 'gear', () => settings(), 'Ctrl+,'], ['Connect an AI', 'cpu', () => settings('models')], ['Usage limits', 'gauge', () => settings('usage')], ['Report a bug', 'edit', () => settings('bug')], ['Connect apps', 'grid', () => apps(), 'Ctrl+Shift+M'], ['Bot templates', 'people', () => apps('templates')], ['Skills', 'book', () => apps('mine')], ['Memory', 'brain', () => settings('bot')], ['Shortcuts', 'keys', () => settings('keys'), 'Ctrl+/']]
+  const acts = [['New bot', 'plus', () => newBot(), 'Ctrl+N'], ['New group chat', 'people', newGroup, 'Ctrl+Shift+N'], ['Check for updates', 'down', () => settings('updates')], ['Settings', 'gear', () => settings(), 'Ctrl+,'], ['Connect an AI', 'cpu', () => settings('models')], ['Usage', 'gauge', () => openPage('usage')], ['Report a bug', 'edit', () => settings('bug')], ['Connect apps', 'grid', () => apps(), 'Ctrl+Shift+M'], ['Bot templates', 'people', () => apps('templates')], ['Skills', 'book', () => apps('mine')], ['Memory', 'brain', () => settings('bot')], ['Shortcuts', 'keys', () => settings('keys'), 'Ctrl+/']]
   const draw = () => {
     list.replaceChildren(...items.length ? items.map((x, i) => $('button', { cls: 'pick' + (i === at ? ' on' : ''), onclick: () => run(x), onmousemove: () => { if (at !== i) { at = i; mark() } } }, x.icon, $('span', { cls: 'x' }, $('b', {}, x.name), x.sub && $('small', {}, x.sub)), x.key && $('kbd', {}, x.key))) : [$('div', { cls: 'none' }, input.value ? 'Nothing found.' : 'Type to search.')])
   }

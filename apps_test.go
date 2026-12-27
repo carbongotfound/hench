@@ -241,7 +241,7 @@ func TestHelp(t *testing.T) {
 		t.Fatal("the bot didn't get it")
 	}
 	s := help("")
-	for _, want := range []string{"[Settings, Devices](hench:devices)", "- Add a computer | ", "[Settings, Usage limits](hench:usage)", "[Settings, Report a bug](hench:bug)", "gh issue create -R carbongotfound/hench", "[Settings, Permissions](hench:rules)", "- Using the screen | ", "[Bot settings, Setup](hench:setup)", "Effort | ", "[Bot settings, Knows](hench:knows)", "[Bot settings, Routines](hench:routines)", "Google Calendar", "- Connected apps: none"} {
+	for _, want := range []string{"[Settings, Devices](hench:devices)", "- Add a computer | ", "[Usage](hench:usage)", "[Settings, Report a bug](hench:bug)", "gh issue create -R carbongotfound/hench", "[Settings, Permissions](hench:rules)", "- Using the screen | ", "[Bot settings, Setup](hench:setup)", "Effort | ", "[Bot settings, Knows](hench:knows)", "[Routines](hench:routines)", "Google Calendar", "- Connected apps: none"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q", want)
 		}

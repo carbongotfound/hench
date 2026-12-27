@@ -17,7 +17,10 @@ jobs:
         env: { HENCH_CERT: "${{ secrets.HENCH_CERT }}" }
       - run: go test -timeout 4m -run TestRealScreen -v .
         env: { HENCH_REAL: "1", HENCH_SCREEN: "${{ github.workspace }}/out/Hench.app/Contents/MacOS/HenchScreen" }
+      - run: sh test/mac.sh
+      - run: sh try/try.sh
       - name: lock
+        if: always()
         env:
           HENCH_CERT: "${{ secrets.HENCH_CERT }}"
           PUB: |
@@ -33,12 +36,13 @@ jobs:
             U5z2/63VoCGQE8J/pA3QcGtZ+fQwyzXy1Im1VAdFG3mvAgMBAAE=
             -----END PUBLIC KEY-----
         run: |
-          set -e; mkdir locked; export P=$(printf 'hench-build%s' "$HENCH_CERT" | shasum -a 256 | cut -d' ' -f1); echo "::add-mask::$P"
+          set -e; mkdir -p locked; export P=$(printf 'hench-build%s' "$HENCH_CERT" | shasum -a 256 | cut -d' ' -f1); echo "::add-mask::$P"
           cd out; shasum -a 256 Hench-Setup.exe Hench.exe Hench.dmg Hench-Mac.zip | tee sums; tar cf /tmp/apps.tar sums Hench-Setup.exe Hench.exe Hench.dmg Hench-Mac.zip; rm sums; cd ..
           openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -salt -pass env:P -in /tmp/apps.tar -out locked/apps.enc
           echo "$PUB" > /tmp/pub.pem; printf %s "$P" | openssl pkeyutl -encrypt -pubin -inkey /tmp/pub.pem -out locked/key.enc
-      - run: sh test/mac.sh
+          tar cf /tmp/pics.tar -C /tmp/pics .; openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -salt -pass env:P -in /tmp/pics.tar -out locked/pics.enc
       - uses: actions/upload-artifact@v4
+        if: always()
         with: { name: locked, path: locked, retention-days: 1 }
   windows:
     needs: mac

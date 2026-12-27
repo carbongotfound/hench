@@ -15,6 +15,7 @@ final class Window: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptM
         config.userContentController.add(self, name: "hench")
         config.userContentController.addUserScript(WKUserScript(source: "window.henchMac = true; window.henchWin = d => webkit.messageHandlers.hench.postMessage(d)", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         config.mediaTypesRequiringUserActionForPlayback = []
+        config.preferences.isElementFullscreenEnabled = true // the full screen button on a video
         web = WKWebView(frame: .zero, configuration: config)
         web.uiDelegate = self
         web.navigationDelegate = self

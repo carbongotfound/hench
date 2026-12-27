@@ -32,21 +32,18 @@ func onMain<T>(_ f: () throws -> T) rethrows -> T { try DispatchQueue.main.sync(
 func needHands() throws { if !AXIsProcessTrusted() { throw Fail("macOS doesn't let Hench use other apps yet, so nothing was done", need: "hands") } }
 func needEyes() throws { if !CGPreflightScreenCaptureAccess() { throw Fail("macOS doesn't let Hench see the screen yet, so there's no picture", need: "eyes") } }
 
-/// Opens macOS's switch. After an update an old switch still looks on but counts for nothing, since the app isn't signed by Apple: that one goes first.
+/// Has macOS ask, with its own popup and nothing else: its button opens the settings. After an update an old switch still looks on but counts for nothing, since the app isn't signed by Apple: that one goes first.
 func allow(_ what: String) {
     let home = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     let hands = what == "hands"
     guard !(hands ? AXIsProcessTrusted() : CGPreflightScreenCaptureAccess()) else { return }
-    // macOS shows one of its popups at a time and drops the next one, and then Hench isn't in the list. So an old one goes first, and the
-    // new one goes once it has put Hench in the list: the page with the switch is what the user needs.
-    let popup = { _ = sh("/usr/bin/killall", ["universalAccessAuthWarn"]) }
-    popup()
+    // macOS shows one of its popups at a time and drops the next one, and then Hench isn't in the list. So an old one goes first.
+    sh("/usr/bin/killall", ["universalAccessAuthWarn"])
     sh("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister", ["-f", home.path])  // or tccutil may say it never heard of app.hench
     sh("/usr/bin/tccutil", ["reset", hands ? "Accessibility" : "ScreenCapture", "app.hench"])
     if hands { _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary) } else { CGRequestScreenCaptureAccess() }
     nap(1.5)
-    popup()
-    sh("/usr/bin/open", ["x-apple.systempreferences:com.apple.preference.security?Privacy_" + (hands ? "Accessibility" : "ScreenCapture")])
+    if sh("/usr/bin/pgrep", ["-x", "universalAccessAuthWarn"]).code != 0 { sh("/usr/bin/open", ["x-apple.systempreferences:com.apple.preference.security?Privacy_" + (hands ? "Accessibility" : "ScreenCapture")]) }  // no popup came, so the user would be left with nothing
     sh("/usr/bin/pkill", ["-f", "HenchScreen --guide"])
     let p = Process()  // it stays next to the settings after this is done
     p.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
@@ -62,7 +59,7 @@ func allow(_ what: String) {
 final class Guide: NSView, NSDraggingSource {
     let app = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 372, height: 92), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    var what: String, tick = 0, held = false, asking = false, gone = 0, done = false
+    var what: String, tick = 0, held = false, asking = false, gone = 0, seen = false, done = false
     lazy var icon = NSWorkspace.shared.icon(forFile: app.path)
     var spot: NSRect { NSRect(x: 14, y: 14, width: 64, height: 64) }
     init(_ w: String) {
@@ -92,6 +89,7 @@ final class Guide: NSView, NSDraggingSource {
         tick += 1
         if let s = settings() {
             gone = 0
+            seen = true
             let screen = NSScreen.screens.first { $0.frame.intersects(s) }?.visibleFrame ?? s, w = frame.width, h = frame.height
             let y = s.minY - h - 10 >= screen.minY ? s.minY - h - 10 : max(screen.minY, s.minY) + 14  // below it, or inside when there's no room
             panel.setFrameOrigin(NSPoint(x: min(max(s.minX + (s.width - w) / 2, screen.minX), screen.maxX - w), y: y))
@@ -99,10 +97,10 @@ final class Guide: NSView, NSDraggingSource {
         } else {
             gone += 1
             panel.orderOut(nil)
-            if gone > (tick < 200 ? 170 : 25) { exit(0) }  // it takes a while to open
+            if gone > (seen ? 25 : 2500) { exit(0) }  // five minutes to press the button in the popup
         }
         needsDisplay = true
-        guard tick % 12 == 0, !asking, !done, !held else { return }
+        guard seen, tick % 12 == 0, !asking, !done, !held else { return }
         asking = true
         DispatchQueue.global().async { [self] in  // a new program each time, a running one never hears of it
             let s = try? JSONDecoder().decode(Seen.self, from: Data(sh(CommandLine.arguments[0], ["--allowed"]).out.utf8))
