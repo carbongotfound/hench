@@ -61,7 +61,7 @@ The brain only listens on Tailscale and Meshnet addresses (port 4647). A code wo
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/work-light.png"><img src="docs/work-dark.png" alt="Snoop, Budge and Blurb say: You say it once. We argue about who does it." width="100%"></picture>
 
 - **Real work on your computer.** Files, commands, documents, spreadsheets, web research.
-- **Use your apps.** When there's no command or connection for it, they open the app, press the buttons and type, like you would. You see the bot itself following the mouse, and it waits while you're using the mouse. Password boxes stay yours. macOS asks you to allow it first, and again after an update.
+- **Use your apps.** When there's no command or connection for it, they open the app, press the buttons and type, like you would. You see the bot itself following the mouse, and it waits while you're using the mouse. Press Esc twice on that computer and it stops. Password boxes stay yours. macOS asks you to allow it first, and again after an update.
 - **Hand jobs to each other.** Guv asks Snoop for prices, Budge does the sums, you get one answer.
 - **Stay on slow jobs.** An upload or a render? They wait, and say so when it's finished. Ask "how far is it?" meanwhile and you get an answer.
 - **Routines.** "Every weekday at 8, tell me what's due." Or watch a page or a file and only speak up when it changes.

@@ -175,6 +175,9 @@ func (a Act) do(ctx context.Context) (Seen, error) {
 	if a.Do == "peek" { // beside the step that's going on, never after it
 		return peek(ctx, a)
 	}
+	if a.Do == "esc" { // the whole job long, also while the bot thinks between two steps
+		return escaped(ctx)
+	}
 	screenMu.Lock()
 	defer screenMu.Unlock()
 	if a.Do == "scroll" {
@@ -333,6 +336,7 @@ func (r *Run) tScreen(a map[string]any) (string, error) {
 		}
 		act.Sure = true
 	}
+	r.brake(d)
 	s, err := r.step(d, act)
 	if err == nil && s.Hold != "" {
 		if err := r.sure(d, act, s.Hold, s.What, argStr(a, "ok")); err != nil {
@@ -368,6 +372,45 @@ type Eye struct {
 	mu   sync.Mutex // one picture at a time, shared by every window that's watching
 	last map[string]any
 	at   time.Time
+}
+
+// brake lets whoever sits at that computer stop the job with Esc, twice. Bots waiting on this one stop too, or they'd send it back.
+func (r *Run) brake(d *Device) {
+	id, name := "", ""
+	if d != nil {
+		id, name = d.ID, d.Name
+	} else {
+		S.Lock()
+		name = S.Cfg.Name
+		S.Unlock()
+	}
+	r.mu.Lock()
+	on := r.brakes[id]
+	if r.brakes == nil {
+		r.brakes = map[string]bool{}
+	}
+	r.brakes[id] = true
+	r.mu.Unlock()
+	if on {
+		return
+	}
+	go func() {
+		s, err := r.onScreen(d, Act{Do: "esc"})
+		if err != nil || s.Text != "esc" { // an older Hench there, or macOS doesn't allow it yet: the next step asks again
+			r.mu.Lock()
+			delete(r.brakes, id)
+			r.mu.Unlock()
+			return
+		}
+		top := r
+		for x := r; x != nil; x = x.up {
+			x.mu.Lock()
+			x.braked = name
+			x.mu.Unlock()
+			top = x
+		}
+		top.cancel() // and with it everyone who works for it
+	}()
 }
 
 // onto notes the app a step was in. The window shows it from then on.

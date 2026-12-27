@@ -16,6 +16,7 @@ button, input, textarea, select { font: inherit; color: inherit; }
 button { background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 ::selection { background: color-mix(in srgb, var(--me) 55%, transparent); }
+.me .bub ::selection, .me .bub::selection { background: var(--on-me); color: var(--me); } /* the usual one is the bubble's own colour */
 svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: square; stroke-linejoin: miter; flex: none; display: block; }
 h1, h2, h3, p { margin: 0; }
 h1, h2 { font-family: Name, Read, sans-serif; font-weight: 500; line-height: 1.15; }
@@ -148,10 +149,11 @@ main { grid-area: main; min-width: 0; min-height: 0; display: flex; flex-directi
 @keyframes found { 0%, 60% { background: var(--ink); color: var(--bg); box-shadow: 0 0 0 6px var(--ink); } }
 .quote { font-size: 14.5px; line-height: 1.4; color: var(--dim); border-left: 4px solid var(--ring); padding-left: 10px; margin: 2px 0 6px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; display: block; }
 .quote:hover { border-color: var(--ink); }
-.tools { position: absolute; top: 4px; left: 100%; margin-left: 6px; display: flex; opacity: 0; pointer-events: none; z-index: 3; background: var(--bg); border: 1px solid var(--ring); }
+.side { position: absolute; inset: 4px auto 4px 100%; margin-left: 6px; pointer-events: none; z-index: 3; }
+.tools { position: sticky; top: 12px; display: flex; opacity: 0; pointer-events: none; background: var(--bg); border: 1px solid var(--ring); }
 .tools::before { content: ""; position: absolute; inset: -6px; z-index: -1; }
-.me > .tools { left: auto; right: 100%; margin: 0 6px 0 0; }
-.msg:hover > .tools, .tools:focus-within { opacity: 1; pointer-events: auto; }
+.me > .side { left: auto; right: 100%; margin: 0 6px 0 0; }
+.msg:hover > .side > .tools, .tools:focus-within { opacity: 1; pointer-events: auto; }
 .react { font-size: 15px; border: 1px solid var(--ring); padding: 0 7px; line-height: 24px; margin: 6px 0 2px; width: fit-content; display: block; }
 .bub > :first-child { margin-top: 0; }
 .bub > :last-child { margin-bottom: 0; }
@@ -538,7 +540,7 @@ button.step { text-decoration: underline; text-decoration-color: var(--dim); tex
 .start.leave :is(.floor, .talk, .one > b) { opacity: 0; transition: opacity .25s; }
 :root.winter body.arriving, .arriving { background: var(--bg); }
 .arriving .tile .av { opacity: 0; }
-@media (max-width: 860px) { .booth { min-width: 0; } .who-am-i .x { display: none; } .who-am-i { flex: none; } .framed .booth { min-width: 232px; } .framed .booth:has(.upd) { min-width: 244px; } .pill small { display: none; } .grid2 { grid-template-columns: 1fr; } .set { grid-template-columns: 140px 1fr; } .set nav button { padding: 8px 14px; font-size: 16px; } .set > section { padding: 22px 18px; } .apps { padding: 20px 18px; } .log { padding: 18px 18px 18px 70px; } .comp { padding: 0 18px 14px; } .msg { max-width: 100%; } .msg.me { max-width: 88%; } .tools { top: -22px; left: auto; right: 6px; margin: 0; } .msg:not(.intro) > .av, .busy > .av { left: -56px; width: 44px; height: 44px; } .tabs button { padding: 0 9px; } .in-page { padding: 6px 20px 50px; } .sug { left: 18px; right: 18px; } }
+@media (max-width: 860px) { .booth { min-width: 0; } .who-am-i .x { display: none; } .who-am-i { flex: none; } .framed .booth { min-width: 232px; } .framed .booth:has(.upd) { min-width: 244px; } .pill small { display: none; } .grid2 { grid-template-columns: 1fr; } .set { grid-template-columns: 140px 1fr; } .set nav button { padding: 8px 14px; font-size: 16px; } .set > section { padding: 22px 18px; } .apps { padding: 20px 18px; } .log { padding: 18px 18px 18px 70px; } .comp { padding: 0 18px 14px; } .msg { max-width: 100%; } .msg.me { max-width: 88%; } .side { top: -22px; left: auto; right: 6px; margin: 0; } .msg:not(.intro) > .av, .busy > .av { left: -56px; width: 44px; height: 44px; } .tabs button { padding: 0 9px; } .in-page { padding: 6px 20px 50px; } .sug { left: 18px; right: 18px; } }
 @media (max-width: 520px) { .floor form { flex-direction: column; } .name { width: 280px; } .one { width: 25vw; } .gang { flex-wrap: wrap; } }
 .btn,.ico,.find,.sel,.in,.menu button,.pc,.logo,.tileof,.chips button,.tabs button,.kinds button,.days button,.seg button,.logo { border-radius: var(--r); }
 .card,.hover,.file,.pic,.chip,.menu,.seg,.rowbox,.code,.cast > button,.tools,.sent,.react,.intro .ask button,.eats button,.vempty,.bub pre,.sug,.card pre,.card textarea { border-radius: calc(var(--r) + 4px); }

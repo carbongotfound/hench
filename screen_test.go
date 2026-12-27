@@ -5,6 +5,7 @@ import (
 	"context"
 	"image/jpeg"
 	"os"
+	"os/exec"
 	"regexp"
 	"runtime"
 	"strings"
@@ -139,6 +140,37 @@ func TestRealScreen(t *testing.T) {
 	step(Act{Do: "key", Text: "backspace"})
 	if s := step(Act{Do: "read", At: m[1]}); strings.Contains(s.Text, "Guv") {
 		t.Fatal("keys didn't work: " + s.Text)
+	}
+	// Esc twice from the bot is nothing, Esc twice from someone else stops it.
+	esc := make(chan string, 1)
+	go func() {
+		s, err := Act{Do: "esc"}.do(ctx)
+		if err != nil {
+			s.Text = err.Error()
+		}
+		esc <- s.Text
+	}()
+	time.Sleep(2 * time.Second)
+	step(Act{Do: "key", Text: "esc, esc"})
+	select {
+	case s := <-esc:
+		t.Fatal("it stopped for the bot's own Esc: " + s)
+	case <-time.After(2 * time.Second):
+	}
+	user := exec.Command("osascript", "-e", `tell application "System Events"`, "-e", "key code 53", "-e", "delay 0.15", "-e", "key code 53", "-e", "end tell")
+	if runtime.GOOS == "windows" {
+		user = exec.Command("powershell", "-NoProfile", "-Command", `$w = New-Object -ComObject WScript.Shell; $w.SendKeys('{ESC}'); Start-Sleep -m 150; $w.SendKeys('{ESC}')`)
+	}
+	if out, err := user.CombinedOutput(); err != nil {
+		t.Fatal("couldn't press Esc as the user: ", err, string(out))
+	}
+	select {
+	case s := <-esc:
+		if s != "esc" {
+			t.Fatal("not Esc: " + s)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Esc twice did nothing")
 	}
 }
 

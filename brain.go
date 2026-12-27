@@ -39,6 +39,7 @@ type Run struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	chain   []string // bots waiting on this run
+	up      *Run     // the run of the last one of those
 	group   int      // how many mentions deep a group chat is
 	mu      sync.Mutex
 	pending []string
@@ -54,10 +55,12 @@ type Run struct {
 	blocks  int
 	state   string // the few words under the chat while it works
 	tool    string
-	shown   map[string]Act // the computers it stands on the screen of, and how it says goodbye
-	eye     *Eye           // the app it's using, for watching along
-	pics    []Img          // pictures the last tools took, for the model
-	halt    bool           // the bot asked the user something and is done for now
+	shown   map[string]Act  // the computers it stands on the screen of, and how it says goodbye
+	eye     *Eye            // the app it's using, for watching along
+	brakes  map[string]bool // the computers where Esc twice stops it
+	braked  string          // the one where that happened
+	pics    []Img           // pictures the last tools took, for the model
+	halt    bool            // the bot asked the user something and is done for now
 	began   time.Time
 }
 
@@ -295,7 +298,10 @@ func (r *Run) finish(err error) {
 	r.leaveScreens(err == nil)
 	r.mu.Lock()
 	steps, last, usage := r.steps, r.last, r.usage
-	partial := r.stream
+	partial, stopped := r.stream, "Stopped."
+	if r.braked != "" {
+		stopped += " Esc was pressed twice on " + r.braked + "."
+	}
 	r.steps, r.stream = nil, ""
 	r.mu.Unlock()
 	if partial != "" {
@@ -303,7 +309,7 @@ func (r *Run) finish(err error) {
 	}
 	switch {
 	case err != nil && r.ctx.Err() != nil:
-		last = S.post(r.Chat, Msg{From: r.Bot, Text: "Stopped.", Steps: steps, Routine: r.Routine}).ID
+		last = S.post(r.Chat, Msg{From: r.Bot, Text: stopped, Steps: steps, Routine: r.Routine}).ID
 	case err != nil && last != "" && len(r.said) > 0 && clip(strings.TrimSpace(r.said[len(r.said)-1]), 400) == err.Error(): // Claude Code says it hit a limit, then fails with the same words
 		S.edit(r.Chat, last, func(m *Msg) { m.Err, m.Steps = true, append(m.Steps, steps...) })
 	case err != nil:
@@ -869,7 +875,7 @@ func (r *Run) delegate(to *Bot, text string) (string, error) {
 	n.ctx, n.cancel = context.WithCancel(r.ctx)
 	defer n.cancel()
 	n.chain = append(append([]string{}, r.chain...), r.Bot)
-	n.words = r.userWords()
+	n.up, n.words = r, r.userWords()
 	if err := claim(n, true); err != nil {
 		return "", err
 	}

@@ -381,12 +381,12 @@ function msgView(m, prev) {
     own(m.steps).length > 0 && !m.text && !m.files && !m.card && $('details', { cls: 'steps', open: st.open[m.id], ontoggle: e => { st.open[m.id] = e.target.open } }, $('summary', {}, stepsLine(own(m.steps))), stepRows(m)),
     m.files?.length > 0 && $('div', { cls: 'files' }, m.files.map((f, n) => fileView(m, f, n))),
     m.card && cardView(m),
-    m.text && $('div', { cls: 'bub' + (m.err ? ' err' : '') + (m.text === 'Stopped.' ? ' quietly' : '') }, md(m.text)),
+    m.text && $('div', { cls: 'bub' + (m.err ? ' err' : '') + (/^Stopped\.( Esc was pressed twice on |$)/.test(m.text) ? ' quietly' : '') }, md(m.text)),
     m.err && st.config.providers.length === 0 && btn('Connect an AI', () => settings('models'), 'go'),
     m.react && $('span', { cls: 'react' }, m.react),
-    (m.text || m.files) && $('div', { cls: 'tools' }, m.from !== 'me' && ib('smile', 'React', e => { const r = e.currentTarget.getBoundingClientRect(); const mm = menu(r.left, r.bottom + 4, [$('div', { cls: 'em' }, ['👍', '👎', '❤️', '😂', '🔥', '👀'].map(x => $('button', { onclick: go(() => { mm.hidePopover(); return api('react', { chat: st.cur, id: m.id, text: x }) }) }, x)))]) }, 's'),
+    (m.text || m.files) && $('div', { cls: 'side' }, $('div', { cls: 'tools' }, m.from === 'me' && m.text && ib('copy', 'Copy', () => copy(m.text), 's'), m.from !== 'me' && ib('smile', 'React', e => { const r = e.currentTarget.getBoundingClientRect(); const mm = menu(r.left, r.bottom + 4, [$('div', { cls: 'em' }, ['👍', '👎', '❤️', '😂', '🔥', '👀'].map(x => $('button', { onclick: go(() => { mm.hidePopover(); return api('react', { chat: st.cur, id: m.id, text: x }) }) }, x)))]) }, 's'),
       ib('reply', 'Reply', () => { st.quote = m; drawComp() }, 's'),
-      ib('more', 'More', e => { const r = e.currentTarget.getBoundingClientRect(); menu(r.left, r.bottom + 4, [m.text && ['copy', 'Copy', () => copy(m.text)], own(m.steps).length > 0 && ['list', 'What it did', () => dialog('', $('div', { cls: 'pad did' }, $('h2', {}, 'What it did'), $('div', { cls: 'steps' }, stepRows(m))))], $('p', { cls: 'hint', style: 'margin:4px 11px 6px' }, new Date(m.t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }))]) }, 's')))
+      ib('more', 'More', e => { const r = e.currentTarget.getBoundingClientRect(); menu(r.left, r.bottom + 4, [m.text && m.from !== 'me' && ['copy', 'Copy', () => copy(m.text)], own(m.steps).length > 0 && ['list', 'What it did', () => dialog('', $('div', { cls: 'pad did' }, $('h2', {}, 'What it did'), $('div', { cls: 'steps' }, stepRows(m))))], $('p', { cls: 'hint', style: 'margin:4px 11px 6px' }, new Date(m.t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }))]) }, 's'))))
   e.querySelectorAll('.bub a[data-file]').forEach(a => { a.onclick = go(x => { x.preventDefault(); return openFile(m.files[a.dataset.file], m.id, +a.dataset.file) }) })
   return e
 }

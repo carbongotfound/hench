@@ -378,6 +378,15 @@ func (h *helper) drop() {
 
 func screenDo(ctx context.Context, a Act) (Seen, error) { return hand.do(ctx, a, 10*time.Minute) }
 
+// escaped waits until someone there presses Esc twice. In a program of its own, the other two are busy.
+func escaped(ctx context.Context) (Seen, error) {
+	out, err := exec.CommandContext(ctx, screenHelper(), "--esc").Output()
+	if ctx.Err() != nil {
+		return Seen{}, ctx.Err()
+	}
+	return Seen{Text: strings.TrimSpace(string(out))}, err
+}
+
 func peek(ctx context.Context, a Act) (Seen, error) { return eye.do(ctx, a, time.Minute) }
 
 // do hands one line to the helper and starts it when needed. It goes when it had nothing to do for that long.

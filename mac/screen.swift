@@ -430,6 +430,8 @@ func place(_ x: Double?, _ y: Double?) throws -> CGPoint {
 // ---- mouse and keyboard ----
 
 let source = CGEventSource(stateID: .hidSystemState)
+let ours: Int64 = 0x68656e6368  // on everything a bot presses, so its own Esc isn't taken for the user's
+source?.userData = ours
 var keysDown: Set<CGKeyCode> = [], buttonDown: CGMouseButton?
 /// So a key isn't left down when the user presses stop halfway.
 func letGo() {
@@ -697,6 +699,20 @@ func run(_ a: Act) throws -> Seen {
     }
     nap(0.25)
     return Seen(text: "ok. In front: \(called(front()))")
+}
+
+/// Says so when someone presses Esc twice, see escaped in plat_unix.go. Runs next to the one that works, and goes when Hench does.
+if CommandLine.arguments.dropFirst().first == "--esc" {
+    guard AXIsProcessTrusted() else { exit(1) }  // macOS would never tell it about a key
+    var last = 0.0
+    NSApplication.shared.setActivationPolicy(.accessory)
+    NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { e in
+        guard e.keyCode == 53, !e.isARepeat, e.cgEvent?.getIntegerValueField(.eventSourceUserData) != ours else { return }
+        if e.timestamp - last < 0.6 { print("esc"); exit(0) }
+        last = e.timestamp
+    }
+    Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in if getppid() == 1 { exit(1) } }
+    NSApplication.shared.run()
 }
 
 // Asked on its own, see allowed in plat_unix.go

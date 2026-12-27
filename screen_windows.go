@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode/utf16"
@@ -50,6 +51,7 @@ var (
 	pSysInfo       = user32.NewProc("SystemParametersInfoW")
 	pMonitorInfo   = user32.NewProc("GetMonitorInfoW")
 	pSendInput     = user32.NewProc("SendInput")
+	pKeyDown       = user32.NewProc("GetAsyncKeyState")
 	pSetCursor     = user32.NewProc("SetCursorPos")
 	pMetric        = user32.NewProc("GetSystemMetrics")
 	pLastInput     = user32.NewProc("GetLastInputInfo")
@@ -1174,6 +1176,33 @@ func vkOf(k string) uint32 {
 }
 
 // press holds keys down together, for secs if asked. Games want the scan code too.
+var botEsc atomic.Int64 // until when an Esc is the bot's own, in milliseconds
+
+// escaped waits until someone there presses Esc twice. It only ever looks at that one key: a keyboard hook would see all of them.
+func escaped(ctx context.Context) (Seen, error) {
+	const quick = 600 * time.Millisecond
+	var last time.Time
+	was := true // held down since before doesn't count
+	for t := time.NewTicker(15 * time.Millisecond); ; {
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return Seen{}, ctx.Err()
+		case <-t.C:
+		}
+		v, _, _ := pKeyDown.Call(0x1B)
+		down := v&0x8001 != 0 // down now, or tapped since the last look
+		if down && !was && time.Now().UnixMilli() > botEsc.Load()+300 {
+			if time.Since(last) < quick {
+				t.Stop()
+				return Seen{Text: "esc"}, nil
+			}
+			last = time.Now()
+		}
+		was = down
+	}
+}
+
 func press(ctx context.Context, ks []string, secs float64) error {
 	var down []input
 	for _, k := range ks {
@@ -1185,6 +1214,9 @@ func press(ctx context.Context, ks []string, secs float64) error {
 		flags := uint32(0)
 		if v >= 0x21 && v <= 0x2E || v == 0x5B {
 			flags = 1
+		}
+		if v == 0x1B {
+			botEsc.Store(time.Now().Add(time.Duration(min(max(secs, 0), 20) * float64(time.Second))).UnixMilli())
 		}
 		down = append(down, input{kind: 1, a: v | uint32(scan)<<16, b: flags})
 	}

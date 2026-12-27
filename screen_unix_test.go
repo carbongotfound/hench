@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -127,6 +128,62 @@ for l in sys.stdin:
 		if x.Name == "screen" {
 			t.Fatal("the tool is still offered")
 		}
+	}
+}
+
+// Esc twice at the computer stops the job halfway, and the bot that asked for it. Without that it goes away when the job is done.
+func TestEscape(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("TestRealScreen does this for real")
+	}
+	dir := t.TempDir()
+	fake, esc, gone := filepath.Join(dir, "hand"), filepath.Join(dir, "esc"), filepath.Join(dir, "started")
+	os.WriteFile(fake, []byte(`#!/usr/bin/env python3
+import sys,json,time,os
+if '--esc' in sys.argv:
+    open('`+gone+`','a').write(str(os.getpid())+' ')
+    while not os.path.exists('`+esc+`'): time.sleep(.02)
+    print('esc'); sys.exit()
+for l in sys.stdin:
+    d=json.loads(l)['do']; d=='type' and time.sleep(20)
+    print(json.dumps({'idle':99999} if d=='idle' else {'role':'text','name':'Body','app':'Mail'} if d=='what' else {'text':'ok'}),flush=True)
+`), 0755)
+	t.Setenv("HENCH_SCREEN", fake)
+	was := screenWorks
+	screenWorks = true
+	defer func() { screenWorks = was; hand.drop() }()
+	_, b := setup(t, func(int, string) (string, [][2]string) { return "x", nil })
+	S.Cfg.Screen, S.Cfg.Name = "on", "Mac mini"
+
+	boss := newRun("other", b.ID, "chat")
+	r := newRun(b.ID, b.ID, "bot")
+	r.ctx, r.cancel = context.WithCancel(boss.ctx)
+	r.up = boss
+	for range 2 {
+		if out := r.exec("screen", json.RawMessage(`{"doing":"x","do":"open","at":"Mail"}`)); out != "ok" {
+			t.Fatal(out)
+		}
+	}
+	time.AfterFunc(400*time.Millisecond, func() { os.WriteFile(esc, nil, 0644) })
+	t0 := time.Now()
+	r.exec("screen", json.RawMessage(`{"doing":"x","do":"type","text":"a long letter"}`))
+	if time.Since(t0) > 4*time.Second || r.ctx.Err() == nil || boss.ctx.Err() == nil || r.braked != "Mac mini" || boss.braked != "Mac mini" {
+		t.Fatal("still going", time.Since(t0), r.ctx.Err(), boss.ctx.Err(), r.braked, boss.braked)
+	}
+	os.Remove(esc)
+	if p, _ := os.ReadFile(gone); len(strings.Fields(string(p))) != 1 {
+		t.Fatal("it should listen once for a whole job: ", string(p))
+	}
+
+	r = newRun(b.ID, b.ID, "chat")
+	r.exec("screen", json.RawMessage(`{"doing":"x","do":"open","at":"Mail"}`))
+	time.Sleep(300 * time.Millisecond)
+	r.cancel()
+	time.Sleep(300 * time.Millisecond)
+	p, _ := os.ReadFile(gone)
+	ids := strings.Fields(string(p))
+	if _, err := os.Stat("/proc/" + ids[len(ids)-1]); len(ids) != 2 || err == nil || r.braked != "" {
+		t.Fatal("it still listens after the job", ids)
 	}
 }
 
