@@ -185,6 +185,19 @@ for l in sys.stdin:
 	if typed() != "482913;" || len(S.Vault) != 2 {
 		t.Fatal(typed(), len(S.Vault))
 	}
+	// a code from the user's mail goes in without a card, on the same terms
+	page(nil)
+	if s := step(r, "code", "code 731 264", "", nil); typed() != "731264;" {
+		t.Fatal(s, typed())
+	}
+	page(map[string]any{"site": []string{"https://x.com/", "https://evil.net/"}})
+	if s := step(r, "code", "code 731264", "", nil); typed() != "" {
+		t.Fatal(s, typed())
+	}
+	page(nil)
+	if s := step(r, "code", "code https://evil.net/reset", "", nil); typed() != "" || !strings.HasPrefix(s, "Error: ") {
+		t.Fatal(s, typed())
+	}
 	if s := r.exec("screen", json.RawMessage(`{"doing":"x","do":"set","at":"pass","text":"guess"}`)); !strings.Contains(s, "do=login") {
 		t.Fatal(s)
 	}

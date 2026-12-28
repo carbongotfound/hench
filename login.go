@@ -28,6 +28,7 @@ var (
 	webBrowsers = regexp.MustCompile(`(?i)^(chrome|google chrome( beta| dev| canary)?|chromium|msedge|microsoft edge( beta| dev| canary)?|brave|brave browser|firefox|firefox developer edition|safari|safari technology preview|arc|dia|zen|zen browser|vivaldi|opera|opera gx|comet|librewolf)$`)
 	// shortcut: the well-known ones by name. Without a list of every bank there is, a small one still gets a card
 	money = regexp.MustCompile(`(?i)bank|paypal|venmo|revolut|(^|\.)(wise|chase|citi|hsbc|barclays|stripe|cash|n26|monzo|klarna|americanexpress|capitalone|wellsfargo|schwab|fidelity|robinhood|etoro|coinbase|binance|kraken|nbk|kfh|burgan|warba|boubyan|kib|cbk|ahliunited|knet)\.`)
+	aCode = regexp.MustCompile(`^[A-Za-z0-9-]{3,16}$`)
 	// a button that would put a password on the screen, where the bot can read it
 	reveals = regexp.MustCompile(`(?i)\b(show|reveal|view|display|unhide|unmask)\b.{0,20}\b(password|passcode|pin)\b|(إظهار|اظهار|عرض).{0,12}كلمة`)
 )
@@ -77,9 +78,9 @@ func fits(what string, w Seen) error {
 }
 
 // login fills one box on a website. text is email, password or code, then new when the page said it was wrong, and which
-// account when several are saved.
+// account when several are saved. After code comes the code itself, if the bot found it in the user's mail.
 func (r *Run) login(d *Device, sign Sign, at, text string) (string, error) {
-	what, again, who := "", false, ""
+	what, again, who, found := "", false, "", ""
 	for _, f := range strings.Fields(text) {
 		switch k := strings.ToLower(strings.Trim(f, ",.")); k {
 		case "email", "e-mail", "username", "user", "phone":
@@ -90,7 +91,11 @@ func (r *Run) login(d *Device, sign Sign, at, text string) (string, error) {
 			again = true
 		default:
 			who = k
+			found += strings.Trim(f, ",.")
 		}
+	}
+	if what == "code" && found != "" && !aCode.MatchString(found) {
+		return "", errors.New("that doesn't look like a code. Use text=code and then only the code")
 	}
 	if what == "" || at == "" {
 		return "", errors.New("login needs at, the id of the box, and text: email, password or code")
@@ -112,9 +117,11 @@ func (r *Run) login(d *Device, sign Sign, at, text string) (string, error) {
 	if err := fits(what, w); err != nil {
 		return "", err
 	}
-	in, err := r.signInFor(d, w.App, site, what, who, again)
-	if err != nil {
-		return "", err
+	in := typedIn{Pass: found}
+	if what != "code" || found == "" {
+		if in, err = r.signInFor(d, w.App, site, what, who, again); err != nil {
+			return "", err
+		}
 	}
 	v := in.Pass
 	if what == "email" {
@@ -127,7 +134,11 @@ func (r *Run) login(d *Device, sign Sign, at, text string) (string, error) {
 	if _, err := r.step(d, Act{Do: "fill", At: at, Text: v, Fill: what, Page: site, Sign: sign}); err != nil {
 		return "", err
 	}
-	return "Filled in the " + what + " for " + site + ". You don't get to see it. Nothing was sent yet, go on with the page", nil
+	out := "Filled in the " + what + " for " + site + ". Nothing was sent yet, go on with the page"
+	if what != "code" {
+		out += ". You don't get to see it. If it wants a code next and that went to their email, get it yourself if you can open their mail: the newest one from " + site + ", sent just now, only the code, no links. Then do=login with text=code and the code. If you can't, text=code alone asks the user"
+	}
+	return out, nil
 }
 
 // signInFor gets it from this job, the vault, or a card.

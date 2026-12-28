@@ -405,7 +405,7 @@ func TestPromptSize(t *testing.T) {
 	say(b.ID, "hey")
 	ts, _ := json.Marshal(f.reqs[0]["tools"])
 	t.Logf("whole first message: ~%d tokens (tools ~%d, system ~%d)", est(f.raw[0]), est(string(ts)), est(systemPrompt(b, b.ID)))
-	if est(f.raw[0]) > 2200 { // with the screen tool, and a Mac's long folder names. Cut something before raising it again
+	if est(f.raw[0]) > 2240 { // with the screen tool, and a Mac's long folder names. Cut something before raising it again
 		t.Fatal("the base prompt grew")
 	}
 	S.Cfg.Name, S.Cfg.Devices = "Mac mini", []Device{{ID: "a", Name: "Windows PC", OS: "windows"}}

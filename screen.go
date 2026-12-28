@@ -127,7 +127,7 @@ type Seen struct {
 }
 
 var screenTool = Tool{"screen", "Use apps on the screen when no command or connected app can do it. open an app, find lists controls with ids, then press, set or read them. see takes a picture, xy are its pixels. End with see and show, to check it and show the user.",
-	"do:str! open, focus, close, find, press, set, read, see, click, double, right, drag, scroll, type, key, login or wait; at:str id like e12, app or window; text:str to type, set or find, keys like ctrl+s, up or down, for login which box at is: email, password or code; xy:str 640,360, two spots for drag; secs:int; show:bool picture into the chat; risk:str send, buy or delete, if it does that; ok:str as for run", (*Run).tScreen}
+	"do:str! open, focus, close, find, press, set, read, see, click, double, right, drag, scroll, type, key, login or wait; at:str id like e12, app or window; text:str to type, set or find, keys like ctrl+s, up or down, for login which box at is: email, password or code, with the code itself if you found it in their mail; xy:str 640,360, two spots for drag; secs:int; show:bool picture into the chat; risk:str send, buy or delete, if it does that; ok:str as for run", (*Run).tScreen}
 
 // screenWorks is off where there's no screen to use, like a server.
 var screenWorks = runtime.GOOS != "linux" || os.Getenv("HENCH_SCREEN") != ""
