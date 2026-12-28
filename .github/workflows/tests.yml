@@ -12,6 +12,7 @@ jobs:
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod, cache: false }
       - run: brew install --quiet makensis
+      - run: x=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1); [ -z "$x" ] || sudo xcode-select -s "$x"; swiftc --version; swiftc -O -target arm64-apple-macos13 mac/screen.swift -o /tmp/HenchScreen
       - run: go test -timeout 3m .
       - run: '[ -n "$HENCH_CERT" ] || { echo "HENCH_CERT is missing"; exit 1; }; ./build.sh'
         env: { HENCH_CERT: "${{ secrets.HENCH_CERT }}" }

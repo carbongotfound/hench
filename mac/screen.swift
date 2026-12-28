@@ -639,7 +639,8 @@ final class Figure: NSView {
         (say as NSString).draw(at: CGPoint(x: box.minX + 15 + ceil(whoSize.width), y: box.midY - saySize.height / 2), withAttributes: [.font: read, .foregroundColor: ink.withAlphaComponent(0.75)])
         var x = 9.0
         while strip != nil, x + k <= box.width - 9 {
-            stamp(1, CGPoint(x: box.minX + x, y: box.minY - 3 * k + 1), wide: min(cellW, floor((box.width - 9 - x) / k)), top: cellH - 4)
+            let foot: Double = Double(box.minY) - 3.0 * k + 1.0
+            stamp(1, CGPoint(x: Double(box.minX) + x, y: foot), wide: min(cellW, floor((box.width - 9 - x) / k)), top: cellH - 4)
             x += cellW * k
         }
     }
