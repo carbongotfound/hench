@@ -88,8 +88,8 @@ func TestRealScreenLogin(t *testing.T) {
 	var all []br
 	if runtime.GOOS == "darwin" {
 		all = []br{{"Safari", []string{"open", "-a", "Safari", page}},
-			{"Google Chrome", append([]string{"open", "-na", "Google Chrome", "--args"}, chrome("c")...)},
-			{"Firefox", []string{"open", "-na", "Firefox", "--args", "-profile", tmp, "-no-remote", page}}}
+			{"Google Chrome", append([]string{"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "--use-mock-keychain"}, chrome("c")...)},
+			{"Firefox", []string{"/Applications/Firefox.app/Contents/MacOS/firefox", "-profile", tmp, "-no-remote", page}}}
 	} else {
 		pf, pf86 := os.Getenv("ProgramFiles"), os.Getenv("ProgramFiles(x86)")
 		all = []br{{"msedge", append([]string{pf86 + `\Microsoft\Edge\Application\msedge.exe`}, chrome("e")...)},
@@ -107,8 +107,8 @@ func TestRealScreenLogin(t *testing.T) {
 			if err := c.Start(); err != nil {
 				t.Skip("not on this computer: ", err)
 			}
-			if runtime.GOOS == "darwin" && c.Wait() != nil {
-				t.Skip("not on this computer")
+			if x.app != "Safari" { // or the next one gets its keys
+				defer c.Process.Kill()
 			}
 			box, last := map[string]string{}, ""
 			for i := 0; i < 20 && len(box) < 3; i++ {
@@ -126,10 +126,17 @@ func TestRealScreenLogin(t *testing.T) {
 				w, err := Act{Do: "what", At: id, Text: "set"}.do(ctx)
 				t.Logf("%s: app %q role %q secret %v site %q %v", n, w.App, w.Role, w.Secret, w.Site, err)
 			}
-			fill := func(b, what, v, page string) error {
-				_, err := Act{Do: "fill", At: box[b], Text: v, Fill: what, Page: page}.do(ctx)
-				time.Sleep(700 * time.Millisecond)
-				return err
+			fill := func(b, what, v, page string) (err error) {
+				for range 3 { // the system's own popups like to get in between
+					var s Seen
+					s, err = Act{Do: "fill", At: box[b], Text: v, Fill: what, Page: page}.do(ctx)
+					time.Sleep(700 * time.Millisecond)
+					if t.Log(b, "<-", what, s.Text, s.Need, err); err == nil && s.Need == "" || page != site || v == "nope" {
+						return
+					}
+					time.Sleep(time.Second)
+				}
+				return
 			}
 			has := func(id, want string) {
 				t.Helper()
@@ -161,6 +168,11 @@ func TestRealScreenLogin(t *testing.T) {
 			}
 			if err := fill("Your secret", "password", "hunter2-Secret!é", site); err != nil {
 				t.Error(err)
+			}
+			if t.Failed() {
+				w, err := Act{Do: "what", Text: "type"}.do(ctx)
+				r, _ := Act{Do: "read", At: box["Your email"]}.do(ctx)
+				t.Log("the keyboard is at", w, err, "and the email box has", r.Text)
 			}
 			has("mail", "sam@mail.com")
 			has("pass", "hunter2-Secret!é")

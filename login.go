@@ -367,13 +367,18 @@ func (a Act) fill(ctx context.Context) (Seen, error) {
 	if s, err := screenDo(ctx, Act{Do: "key", Text: all, Sign: a.Sign}); err != nil || s.Need != "" {
 		return s, err
 	}
-	if w, err := look("", "type"); err != nil || w.Need != "" {
+	w, err := look("", "type")
+	if err != nil || w.Need != "" {
 		if err != nil {
 			err = fmt.Errorf("the box didn't get the keyboard, so nothing was typed (%w)", err)
 		}
 		return w, err
 	}
+	was, _ := peek(ctx, Act{Do: "peek", PID: w.PID})
 	s, err := screenDo(ctx, Act{Do: "type", Text: a.Text, Sign: a.Sign})
+	if err == nil && s.Need == "" && w.PID > 0 && len(was.Pic) > 0 && still(ctx, w.PID, was, true) {
+		return Seen{}, errors.New("nothing changed in that window, so it doesn't look filled in. Look with see, then try once more")
+	}
 	s.Text = "ok"
 	return s, err
 }
