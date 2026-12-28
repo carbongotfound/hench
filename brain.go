@@ -51,6 +51,7 @@ type Run struct {
 	said    []string
 	usage   Usage
 	logins  map[string]typedIn // by website, what the user typed into a card. Gone with the job
+	mailed  bool               // it heard that a sign-in code may be in the user's mail
 	denied  map[string]bool
 	words   string           // what the user asked, when the job didn't start in this chat
 	did     []string         // the last things it did, for the safety check

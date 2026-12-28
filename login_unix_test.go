@@ -185,7 +185,57 @@ for l in sys.stdin:
 	if typed() != "482913;" || len(S.Vault) != 2 {
 		t.Fatal(typed(), len(S.Vault))
 	}
-	// a code from the user's mail goes in without a card, on the same terms
+	// a code out of the user's mail: only with full autonomy, unless they said so
+	S.Lock()
+	b.Access = "auto"
+	S.Unlock()
+	page(nil)
+	if step(r, "code", "code 111222", "login", typedIn{"", "333444", false}); typed() != "333444;" {
+		t.Fatal("the bot's own code went in: ", typed())
+	}
+	S.Lock()
+	b.Access = "free"
+	S.Unlock()
+	r.mailed = false
+	if s := step(r, "code", "code", "", nil); !strings.Contains(s, "Get it yourself") {
+		t.Fatal(s)
+	}
+	for _, x := range []struct {
+		access, about, said string
+		want                bool
+	}{
+		{"free", "", "", true},
+		{"auto", "", "", false},
+		{"careful", "", "", false},
+		{"auto", "", "if it wants a code just check my email", true},
+		{"auto", "", "you're allowed to get codes from my gmail", true},
+		{"auto", "", "don't ask me for the code, grab it from my inbox", true},
+		{"free", "", "never take login codes from my email", false},
+		{"free", "", "you’re not allowed to get codes from my email. ask me", false},
+		{"free", "You may not read codes in my mail.", "", false},
+		{"auto", "You can get sign-in codes from my email.", "", true},
+		{"free", "You can get sign-in codes from my email.", "dont get the code from my mail this time", false},
+		{"auto", "", "fix the code in the login form", false},
+		{"auto", "", "the code is 731264", false},
+	} {
+		S.Lock()
+		b.Access, b.About = x.access, x.about
+		n := len(S.log(b.ID).msgs)
+		if x.said != "" {
+			S.log(b.ID).msgs = append(S.log(b.ID).msgs, &Msg{ID: newID(), T: time.Now().UnixMilli(), From: "me", Text: x.said})
+		}
+		S.Unlock()
+		if got := r.mayMail("555666"); got != x.want {
+			t.Errorf("%+v: %v", x, got)
+		}
+		if x.said == "the code is 731264" && !r.mayMail("731264") {
+			t.Error("the user gave that code themselves")
+		}
+		S.Lock()
+		S.log(b.ID).msgs = S.log(b.ID).msgs[:n]
+		b.Access, b.About = "free", ""
+		S.Unlock()
+	}
 	page(nil)
 	if s := step(r, "code", "code 731 264", "", nil); typed() != "731264;" {
 		t.Fatal(s, typed())

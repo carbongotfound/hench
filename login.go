@@ -117,8 +117,14 @@ func (r *Run) login(d *Device, sign Sign, at, text string) (string, error) {
 	if err := fits(what, w); err != nil {
 		return "", err
 	}
+	const mail = "Get it yourself if you can open their mail: the newest one from %s, sent just now, only the code, no links. Then do=login with text=code and the code. If you can't, text=code alone asks the user"
+	mine := what == "code" && r.mayMail(found)
+	if mine && found == "" && !r.mailed {
+		r.mailed = true
+		return "", fmt.Errorf("that code may have gone to their email. "+mail, site)
+	}
 	in := typedIn{Pass: found}
-	if what != "code" || found == "" {
+	if !mine || found == "" { // without a yes for their mail the user gets a card, whatever the bot came with
 		if in, err = r.signInFor(d, w.App, site, what, who, again); err != nil {
 			return "", err
 		}
@@ -136,9 +142,66 @@ func (r *Run) login(d *Device, sign Sign, at, text string) (string, error) {
 	}
 	out := "Filled in the " + what + " for " + site + ". Nothing was sent yet, go on with the page"
 	if what != "code" {
-		out += ". You don't get to see it. If it wants a code next and that went to their email, get it yourself if you can open their mail: the newest one from " + site + ", sent just now, only the code, no links. Then do=login with text=code and the code. If you can't, text=code alone asks the user"
+		out += ". You don't get to see it. If it wants a code next, "
+		if r.mayMail("") {
+			r.mailed = true
+			out += "and that went to their email: " + fmt.Sprintf(mail, site)
+		} else {
+			out += "do=login with text=code asks the user for it. Don't look in their mail for it, they didn't say you may"
+		}
 	}
 	return out, nil
+}
+
+var (
+	codeTalk = regexp.MustCompile(`\b(codes?|otps?|2fa|passcodes?)\b`)
+	mailTalk = regexp.MustCompile(`\b(e-?mails?|gmail|inbox|mail|mails|outlook)\b`)
+	mailYes  = regexp.MustCompile(`\b(get|gets|grab|take|check|look|read|use|find|pull|fetch|open|go|allowed|may|can)\b`)
+	mailNo   = regexp.MustCompile(`\b(don'?t|do not|never|not|can'?t|cannot|no|stop|without|ask me|i'?ll|let me)\b`)
+	// a box for a sign-in code, by its name
+	codeBox = regexp.MustCompile(`(?i)\b(otp|2fa|(verification|security|confirmation|one[- ]?time|login|log-?in|sign-?in|authentication|authenticator|6[- ]digit)\s+(code|password|passcode|pin))\b`)
+)
+
+// mayMail says whether a bot may get a sign-in code out of the user's mail. With full autonomy yes, otherwise no, and what the
+// user said about it goes before both: the newest thing in this chat today, or else the bot's instructions.
+func (r *Run) mayMail(found string) bool {
+	S.Lock()
+	defer S.Unlock()
+	b := S.bot(r.Bot)
+	if b == nil {
+		return false
+	}
+	says := func(text string) (yes, said bool) {
+		for _, line := range regexp.MustCompile(`[.!?\n]+\s*`).Split(strings.ToLower(strings.ReplaceAll(text, "’", "'")), -1) {
+			if !codeTalk.MatchString(line) || !mailTalk.MatchString(line) {
+				continue
+			}
+			line = waiver.ReplaceAllString(line, "")
+			if mailNo.MatchString(line) {
+				return false, true
+			}
+			if mailYes.MatchString(line) {
+				yes, said = true, true
+			}
+		}
+		return
+	}
+	msgs := S.log(r.Chat).msgs
+	for i := len(msgs) - 1; i >= 0 && time.Since(time.UnixMilli(msgs[i].T)) < 24*time.Hour; i-- {
+		if msgs[i].From != "me" {
+			continue
+		}
+		if len(found) > 3 && strings.Contains(strings.Join(strings.Fields(msgs[i].Text), ""), found) {
+			return true // the user wrote the code here themselves
+		}
+		if yes, said := says(msgs[i].Text); said {
+			return yes
+		}
+	}
+	if yes, said := says(b.About); said {
+		return yes
+	}
+	return level(b) == 2
 }
 
 // signInFor gets it from this job, the vault, or a card.
