@@ -299,16 +299,7 @@ func routes() *http.ServeMux {
 		S.Lock()
 		defer S.Unlock()
 		if v.Do == "import" {
-			n := 0
-			for _, l := range strings.Split(v.Text, "\n") {
-				l = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(l), "-*•0123456789.) "))
-				if len(l) > 3 && !strings.HasPrefix(l, "```") && !strings.HasPrefix(l, "#") && n < 300 {
-					S.Facts = append(S.Facts, Fact{ID: newID(), Text: clip(l, 500), T: time.Now().UnixMilli(), Shared: v.On, Bot: v.Chat, Mine: true})
-					n++
-				}
-			}
-			S.save("facts")
-			return n, nil
+			return bringMemory(S.bot(v.Chat), v.Text), nil
 		}
 		for i, f := range S.Facts {
 			if f.ID == v.ID {

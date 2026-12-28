@@ -352,6 +352,25 @@ function vaultItem(k, done) {
     $('h2', {}, k ? k.label : 'Add to the vault'), field('What is it for?', n), field('Username or email', u), field(k ? 'New password or key' : 'Password or key', $('div', { cls: 'eyed' }, v, eye)), field('Website', w), e.row))
   d.style.width = '460px'
 }
+// What another AI remembers, for one bot or for all of them. None of them has a way in, so the user carries it over: a message there, the answer here.
+export function bringMemory(b, then) {
+  const ask = b ? `Write down everything in your memory, older months too, so I can move it to another app. Give me two lists, one thing per line, nothing else. First the line RULES, then how you work: your job, how you talk, what you always or never do. Then the line FACTS, then all you know about me, my projects and my people, with dates where they matter. No passwords or keys. If that's too long for one message, send it as a file called memory.md.`
+    : 'List everything you remember about me as plain facts, one per line, no headings. Include my preferences, projects, people and how I like answers.'
+  const box = $('textarea', { cls: 'in', rows: 8, placeholder: 'Paste its answer here', 'aria-label': 'Its answer', oninput: () => { yes.disabled = !box.value.trim() } })
+  const file = btn('Or pick the file it sent', async () => { const fs = await pickFile('.md,.txt,.markdown,text/*', true); if (!fs.length) return; box.value = [box.value.trim(), ...await Promise.all(fs.map(f => f.text()))].filter(Boolean).join('\n'); box.dispatchEvent(new Event('input')) }, 'quiet')
+  const e = endRow(() => d, 'Add to memory', file), yes = e.row.querySelector('.go')
+  const d = dialog('', form('pad', e, async () => {
+    const n = await api('fact', { do: 'import', text: box.value, chat: b?.id || '' })
+    if (!n.facts && !n.rules) throw new Error('Nothing new in there.')
+    await load(); d.close(); then()
+    note([n.facts && n.facts + (n.facts === 1 ? ' fact' : ' facts'), n.rules && n.rules + (n.rules === 1 ? ' rule' : ' rules')].filter(Boolean).join(' and ') + ' added' + (n.left ? `. ${n.left} more didn't fit` : ''))
+  }, $('h2', {}, b ? `Bring a memory to ${b.name}` : 'Bring your memory along'), $('p', { cls: 'hint', style: 'margin:12px 0 8px' }, b ? 'Send this to the bot it comes from, in its own chat:' : 'Send this to the other AI:'),
+    $('div', { cls: 'rowbox', style: 'margin-bottom:12px' }, $('span', { cls: 'x', style: 'font-size:14px' }, ask), ib('copy', 'Copy', () => copy(ask), 's')), box,
+    b && $('p', { cls: 'hint', style: 'margin-top:8px' }, `Its rules go into ${b.name}'s instructions, the rest is what ${b.name} knows. Only ${b.name} gets it.`), e.row))
+  d.style.width = '560px'
+  yes.disabled = true
+}
+
 const KEYS = [['Ctrl+K', 'Search everything'], ['Ctrl+F', 'Find in this chat'], ['Ctrl+N', 'New bot'], ['Ctrl+Shift+N', 'New group chat'], ['Ctrl+Shift+M', 'Connect apps'], ['Ctrl+1 to 9', 'Jump to a bot'], ['Alt+← / Alt+→', 'Previous or next bot'], ['Ctrl+[ / Ctrl+]', 'Back or forward'], ['Ctrl+I', 'Jump to the message box'], ['Ctrl+L', 'Quote the selected text'], ['Ctrl+Shift+,', 'Bot setup'], ['Ctrl+,', 'Settings'], ['Ctrl+/', 'This list'], ['Shift+Enter', 'New line'], ['Esc', 'Stop the bot'], ['↑ in an empty box', 'Bring back your last message'], ['Ctrl and + or −', 'Bigger or smaller']]
 // macOS's own two switches, for a bot's card and for Settings, Permissions. left: the ones that are still off.
 const macRow = (id, name, on, first, k, title, pane) => ln(title, on ? '' : `Switch on Hench under ${pane}`, on ? allOn() : btn('Open', async () => { await api('screens', { id, do: 'allow', text: k }); if (id !== st.me) note('Opened on ' + name) }, first ? 'go' : ''))
@@ -426,11 +445,7 @@ const TABS = {
     gr('Web search', null, bx(ln('Brave Search key', 'Optional. Without it bots use DuckDuckGo, which sometimes blocks automated searches.', $('input', { cls: 'in', style: 'width:40%', type: 'password', value: st.config.searchKey, placeholder: 'Paste a key', autocomplete: 'off', 'aria-label': 'Brave Search key', onchange: go(async e => { await cfg({ searchKey: e.target.value.trim() }); note('Saved') }) }))))]],
   bot: ['bot', 'Bot', re => [
     gr('Memory every bot shares', act('Add', () => addFact()), bx(st.facts.some(f => f.shared) ? st.facts.filter(f => f.shared).reverse().map(factRow) : ln('Empty so far', 'Bots save what they learn about you here.')), $('p', { cls: 'hint' }, 'What a bot learns about its own job stays with that bot: open it and pick Knows.')),
-    gr('Import', null, bx(ln('Import memory from another AI', 'ChatGPT, Claude, Grok or anything else', btn('Start import', () => {
-      const ask = 'List everything you remember about me as plain facts, one per line, no headings. Include my preferences, projects, people and how I like answers.', box = $('textarea', { cls: 'in', rows: 9, placeholder: 'Paste its answer here' }), e = endRow(() => d, 'Add to memory')
-      const d = dialog('', form('pad', e, async () => { const n = await api('fact', { do: 'import', text: box.value, on: true }); await load(); d.close(); re(); note(n + ' facts added') }, $('h2', {}, 'Bring your memory along'), $('p', { cls: 'hint', style: 'margin:12px 0 8px' }, 'Send this to the other AI:'), $('div', { cls: 'rowbox', style: 'margin-bottom:12px' }, $('span', { cls: 'x', style: 'font-size:14px' }, ask), ib('copy', 'Copy', () => copy(ask), 's')), box, e.row))
-      d.style.width = '520px'
-    })))),
+    gr('Import', null, bx(ln('Import memory from another AI', 'ChatGPT, Claude, Grok or anything else', btn('Start import', () => bringMemory(null, re))))),
     gr('Skills', null, bx(ln('Skills', st.skills.length ? `${st.skills.length} saved` : 'None yet', btn('Manage', () => { document.querySelector('.set').closest('dialog').close(); apps('mine') }))))]],
   rules: ['shield', 'Permissions', re => {
     const rules = st.config.rules, del = r => ib('x', 'Remove rule', async () => { await cfg({ rules: rules.filter(x => x !== r) }); re() }, 's')

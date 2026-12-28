@@ -1,7 +1,7 @@
 // The full page of one bot: everything about how it works and what it knows.
 import { $, api, go, when, icon, ib, btn, askText, confirmBox, menu, gr, bx, ln, act, sw, sel, note, pickFile } from './lib.js'
 import { st, bot, host, load, face, factRow, addFact, botSet, botMenu, openPage, shareBot, drawPage } from './app.js'
-import { settings as openSettings, planSays, planRow, CAPS, newBot, editRoutine, routineMenu, EFFORTS, CLAUDE, LEVELS, sureFree } from './forms.js'
+import { settings as openSettings, planSays, planRow, CAPS, newBot, editRoutine, routineMenu, EFFORTS, CLAUDE, LEVELS, sureFree, bringMemory } from './forms.js'
 import { apps, skill, dropSkill } from './apps.js'
 import { CREW } from './crew.js'
 
@@ -41,7 +41,7 @@ export function botPage(b) {
     const fill = async () => { const fs = await api('library', { chat: b.id }); shelf.replaceChildren(...(fs?.length ? fs.map(f => ln(f, 'Only ' + b.name + ' reads this', ib('trash', 'Remove', async () => { await api('library', { chat: b.id, do: 'delete', text: f }); fill() }, 's'))) : [ln('No files yet', `Give ${b.name} notes, a PDF or a Word file and it can look things up in them.`)])) }
     fill()
     return [
-      gr('What ' + b.name + ' knows', act('Add', () => addFact(b)), bx(facts.length ? facts.map(factRow) : ln('Nothing yet', 'It learns as you work together. Correct it once and it remembers.')), $('p', { cls: 'hint' }, 'It only looks up the facts that fit what you ask.')),
+      gr('What ' + b.name + ' knows', act('Add', () => addFact(b)), bx(!facts.length && ln('Nothing yet', 'It learns as you work together. Correct it once and it remembers.'), ln('Bring a memory along', 'From one bot in Grok Bot, or from ChatGPT, Claude or another AI', btn('Bring', () => bringMemory(b, drawPage))), facts.map(factRow)), $('p', { cls: 'hint' }, 'It only looks up the facts that fit what you ask.')),
       gr('Files it learned from', act('Add files', add), shelf),
       gr('Skills', act('New skill', () => skill(null, b)), bx(skills.length ? skills.map(k => ln(k.name, [!k.bot && 'Every bot', k.desc].filter(Boolean).join('. '), ib('edit', 'Edit', () => skill(k), 's'), ib('trash', 'Delete', () => dropSkill(k), 's'))) : ln('No skills yet', 'Teach it steps once, say "save that as a skill", and it does them your way from then on.'))),
       gr('Learning', null, bx(ln('Learn from chats', 'Looks back once a chat goes quiet and keeps what helps next time. Uses the small model.', sw('Learn from chats', !b.noLearn, on => set({ noLearn: !on }))))),

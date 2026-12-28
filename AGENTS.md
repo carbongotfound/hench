@@ -40,6 +40,7 @@ When you report back: short and blunt, say plainly what wasn't tested, and show 
 - Bots may change their own instructions when told to, without a card. A bot that makes a new bot has to give it a short label and real instructions, or it isn't made (`tBot`).
 - A bot stays with a slow job and says when it's finished, without being asked (`wait` in `tools.go`). A message sent meanwhile gets its answer right away.
 - Every bot learns by itself and knows its own things. Quietly: nothing under a message says so, it shows under Knows.
+- A memory from another AI comes in per bot (Knows, Bring) or for all of them (Settings, Bot): the user sends that AI a message and brings back the answer or its file (`bringMemory` in `learn.go` and `ui/forms.js`). Grok Bot has no export, so there's nothing to connect to. Lines under RULES go into the bot's instructions, since facts are only looked up when they fit.
 - The status line says what the bot is doing in its own words ("Checking pc specs"), never the command.
 - Pinning makes a big square. No bot is pinned or starred by default.
 - The vault is a list of logins, not a list of env vars.

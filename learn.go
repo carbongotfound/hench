@@ -315,3 +315,63 @@ func libraryAction(v in) (any, error) {
 	}
 	return shelf(v.Chat), nil
 }
+
+var (
+	bullet  = regexp.MustCompile(`^\s*(?:(?:[-*•]|\d{1,3}[.)])\s+)*`) // not a date or a number the line begins with
+	section = regexp.MustCompile(`(?i)^[\W_]*(rules|facts)[\W_]*$`)
+)
+
+const bringMax = 1000
+
+// bringMemory takes over what another AI wrote down about itself. For one bot, what stands under RULES goes into its
+// instructions, since facts are only looked up when they fit the question. Everything else becomes facts. Without a bot all
+// of it is for every bot. Call with the lock held.
+func bringMemory(b *Bot, text string) map[string]int {
+	bot, rules, about, did := "", false, "", map[string]int{"facts": 0, "rules": 0, "left": 0}
+	if b != nil {
+		bot, about = b.ID, b.About
+	}
+	have := map[string]bool{} // bringing the same twice adds nothing
+	for _, f := range S.Facts {
+		if f.Bot == bot || f.Shared {
+			have[strings.ToLower(f.Text)] = true
+		}
+	}
+	for _, l := range strings.Split(about, "\n") {
+		have[strings.ToLower(strings.TrimSpace(l))] = true
+	}
+	for _, l := range strings.Split(text, "\n") {
+		if m := section.FindStringSubmatch(l); m != nil {
+			rules = b != nil && strings.EqualFold(m[1], "rules")
+			continue
+		}
+		l = strings.TrimSpace(bullet.ReplaceAllString(l, ""))
+		if len(l) < 4 || strings.HasPrefix(l, "```") || strings.HasPrefix(l, "#") || strings.HasSuffix(strings.TrimRight(l, "*"), ":") || have[strings.ToLower(l)] {
+			continue
+		}
+		have[strings.ToLower(l)] = true
+		if rules && len([]rune(about))+len([]rune(l)) < 7900 { // what doesn't fit anymore is kept as a fact
+			about = strings.TrimSpace(about + "\n" + l)
+			did["rules"]++
+			continue
+		}
+		for r := []rune(l); len(r) > 0; { // a long one is split up, not cut off
+			n := min(500, len(r))
+			if at := strings.LastIndex(string(r[:n]), " "); n < len(r) && at > 0 {
+				n = len([]rune(string(r[:n])[:at]))
+			}
+			if did["facts"] == bringMax {
+				did["left"]++
+				break
+			}
+			S.Facts = append(S.Facts, Fact{ID: newID(), Text: strings.TrimSpace(string(r[:n])), T: time.Now().UnixMilli(), Shared: b == nil, Bot: bot, Mine: true})
+			did["facts"]++
+			r = []rune(strings.TrimSpace(string(r[n:])))
+		}
+	}
+	if did["rules"] > 0 {
+		b.WasAbout, b.About = b.About, about
+	}
+	S.save("facts", "bots")
+	return did
+}
