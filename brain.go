@@ -51,6 +51,7 @@ type Run struct {
 	said    []string
 	usage   Usage
 	logins  map[string]typedIn // by website, what the user typed into a card. Gone with the job
+	told    time.Time          // when a tool took along what the user wrote, until the AI read it
 	mailed  bool               // it heard that a sign-in code may be in the user's mail
 	denied  map[string]bool
 	words   string           // what the user asked, when the job didn't start in this chat
@@ -362,6 +363,7 @@ func (r *Run) finish(err error) {
 
 func (r *Run) sink() Sink {
 	return Sink{
+		Reads: r.reads,
 		Delta: func(t string) {
 			r.mu.Lock()
 			if r.stream == "" {
@@ -430,6 +432,7 @@ func (r *Run) think(task string) error {
 		return err
 	}
 	for i := 0; i < stepMax; i++ {
+		r.reads()
 		res, err := ask(r.ctx, p, req, sink)
 		r.usage.add(res.Usage)
 		if err != nil {

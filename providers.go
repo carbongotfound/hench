@@ -58,6 +58,7 @@ type Res struct {
 type Sink struct {
 	Delta func(string)
 	Say   func(string)
+	Reads func() // the AI starts on the next answer, with everything it got so far
 }
 
 var web = &http.Client{Timeout: 15 * time.Minute}
@@ -620,6 +621,9 @@ func claudeCLI(ctx context.Context, r Req, sink Sink) (Res, error) {
 		case "rate_limit_event":
 			planFrom(line)
 		case "stream_event":
+			if e.Event.Type == "message_start" && sink.Reads != nil {
+				sink.Reads()
+			}
 			if e.Event.Delta.Type == "text_delta" {
 				sink.Delta(e.Event.Delta.Text)
 			}

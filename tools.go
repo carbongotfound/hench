@@ -184,6 +184,19 @@ type going struct {
 	done      chan struct{}
 }
 
+// waits says whether the user is waiting for an answer. Also when one tool took their message along already: a bot that asked
+// for several things at once only reads it when the last one is through. Call with r.mu held.
+func (r *Run) waits() bool {
+	return len(r.pending) > 0 || time.Since(r.told) < 30*time.Second // the time is for AIs that don't say when they go on
+}
+
+// reads notes that the AI goes on, so it has everything up to here.
+func (r *Run) reads() {
+	r.mu.Lock()
+	r.told = time.Time{}
+	r.mu.Unlock()
+}
+
 // stay waits for a tool, but not longer than until the user writes something.
 func (r *Run) stay(g *going) bool {
 	grace := 5 // about to finish anyway
@@ -194,7 +207,7 @@ func (r *Run) stay(g *going) bool {
 		case <-time.After(200 * time.Millisecond):
 		}
 		r.mu.Lock()
-		said := len(r.pending) > 0
+		said := r.waits()
 		r.mu.Unlock()
 		if said {
 			if grace--; grace <= 0 {
@@ -225,7 +238,7 @@ func (r *Run) finished() string {
 func (r *Run) back(most time.Duration) (busy bool) {
 	for end := time.Now().Add(most); ; time.Sleep(200 * time.Millisecond) {
 		r.mu.Lock()
-		all, done, said := len(r.going), 0, len(r.pending) > 0
+		all, done, said := len(r.going), 0, r.waits()
 		for _, g := range r.going {
 			select {
 			case <-g.done:
@@ -285,12 +298,18 @@ func (r *Run) heard(out string) string {
 	r.mu.Lock()
 	late := r.pending
 	r.pending = nil
+	if len(late) > 0 {
+		r.told = time.Now()
+	}
+	told := time.Since(r.told) < 30*time.Second
 	r.mu.Unlock()
 	S.Lock()
 	code := userCode(r.Bot)
 	S.Unlock()
-	if len(late) > 0 {
+	if told {
 		r.status("Reading your message", "") // or it looks like it's ignoring them while it thinks
+	}
+	if len(late) > 0 {
 		out += "\n\n[" + code + " The user just said: " + strings.Join(late, "\n") + "\nIf it asks something, answer that now, before you do anything else. If it adds to the job or changes it, just go on with it in mind. Either way finish the job and put its result in the chat.]"
 	}
 	return out
@@ -1102,7 +1121,7 @@ func (r *Run) tWait(a map[string]any) (string, error) {
 				return "", r.ctx.Err()
 			}
 			r.mu.Lock()
-			said := len(r.pending) > 0
+			said := r.waits()
 			r.mu.Unlock()
 			if said {
 				return "Stopped waiting because the user wrote. It isn't finished yet. " + last, nil

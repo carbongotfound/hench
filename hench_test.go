@@ -644,15 +644,20 @@ func TestAsksWhileACommandRuns(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses sh")
 	}
-	for _, waits := range []bool{true, false} { // the bot may call wait, or just answer and stop
+	for i, waits := range []bool{true, false, true, false} { // the bot may call wait, or just answer and stop
+		both := i > 1 // two commands in one go: the message goes along with the first, and the second may not hold it up
 		flag := filepath.Join(t.TempDir(), "ran")
 		var bodies []string
 		_, b := setup(t, func(n int, body string) (string, [][2]string) {
 			bodies = append(bodies, body)
 			switch {
 			case n == 1:
-				return "Rendering it.", [][2]string{{"run", `{"doing":"Rendering","cmd":"sleep 4; touch ` + flag + `; echo RENDER-OK"}`}}
-			case strings.Contains(body, "RENDER-OK\\n") || strings.Contains(body, "\\nRENDER-OK"):
+				calls := [][2]string{{"run", `{"doing":"Rendering","cmd":"sleep 4; touch ` + flag + `; echo RENDER-OK"}`}}
+				if both {
+					calls = append(calls, [2]string{"run", `{"doing":"Scanning","cmd":"sleep 6; echo SCANNED"}`})
+				}
+				return "Rendering it.", calls
+			case strings.Contains(body, "]\\nSCANNED") || strings.Contains(body, "RENDER-OK\\n") || strings.Contains(body, "\\nRENDER-OK"):
 				return "The render is done.", nil
 			case n == 2 && liveRuns()[0]["state"] != "Reading your message":
 				return fmt.Sprint("It still looks busy with something else: ", liveRuns()[0]["state"]), nil

@@ -1062,7 +1062,7 @@ func providerAction(v in) (any, error) {
 		p.Key = unseal(p.Key)
 		ctx, cancel := context.WithTimeout(v.ctx, 90*time.Second)
 		defer cancel()
-		res, err := ask(ctx, p, Req{System: "Reply with one word.", Msgs: []LMsg{{Role: "user", Text: "Say ready."}}, Dir: os.TempDir()}, Sink{func(string) {}, func(string) {}})
+		res, err := ask(ctx, p, Req{System: "Reply with one word.", Msgs: []LMsg{{Role: "user", Text: "Say ready."}}, Dir: os.TempDir()}, Sink{Delta: func(string) {}, Say: func(string) {}})
 		if err != nil {
 			return nil, err
 		}
