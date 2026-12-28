@@ -654,6 +654,8 @@ func TestAsksWhileACommandRuns(t *testing.T) {
 				return "Rendering it.", [][2]string{{"run", `{"doing":"Rendering","cmd":"sleep 4; touch ` + flag + `; echo RENDER-OK"}`}}
 			case strings.Contains(body, "RENDER-OK\\n") || strings.Contains(body, "\\nRENDER-OK"):
 				return "The render is done.", nil
+			case n == 2 && liveRuns()[0]["state"] != "Reading your message":
+				return fmt.Sprint("It still looks busy with something else: ", liveRuns()[0]["state"]), nil
 			case waits:
 				return "About a minute.", [][2]string{{"wait", `{}`}}
 			}

@@ -290,7 +290,8 @@ func (r *Run) heard(out string) string {
 	code := userCode(r.Bot)
 	S.Unlock()
 	if len(late) > 0 {
-		out += "\n\n[" + code + " The user just said: " + strings.Join(late, "\n") + "\nIf it asks something, answer that now. If it adds to the job or changes it, just go on with it in mind. Either way finish the job and put its result in the chat.]"
+		r.status("Reading your message", "") // or it looks like it's ignoring them while it thinks
+		out += "\n\n[" + code + " The user just said: " + strings.Join(late, "\n") + "\nIf it asks something, answer that now, before you do anything else. If it adds to the job or changes it, just go on with it in mind. Either way finish the job and put its result in the chat.]"
 	}
 	return out
 }
