@@ -221,6 +221,9 @@ func TestAnswersAnotherAgent(t *testing.T) {
 	run(tm + "send-keys -t game n Enter") // no is always fine
 	shows("it got n")
 	shows("\n12")
+	if out := run(tm + "capture-pane -p -t game"); strings.Contains(out, "yours to give") {
+		t.Error("nothing waits there anymore", out)
+	}
 	run(tm + "send-keys -t game 'make the snow slower' Enter") // so is work, when nothing is asked
 	if len(asked) != 2 {
 		t.Error("asked about something harmless", asked[2:])

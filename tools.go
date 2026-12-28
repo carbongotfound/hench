@@ -77,11 +77,11 @@ func init() {
 		{"edit", "Replace one exact snippet in a file.", "path:str!; old:str!; new:str!", (*Run).tEdit},
 		{"find", "Search a folder by file name, or inside files with text=true.", "q:str!; dir:str; text:bool", (*Run).tFind},
 		{"web", "Search the web, or read a page when q is a URL.", "q:str!; from:int character offset", (*Run).tWeb},
-		{"remember", "Save one lasting fact, rule or preference.", "fact:str!; shared:bool true for facts about the user that every bot needs; forget:bool delete the fact instead", (*Run).tRemember},
+		{"remember", "Save one lasting fact, rule or preference.", "fact:str!; shared:bool about the user, for every bot; forget:bool delete the fact instead", (*Run).tRemember},
 		{"recall", "Search your memory, your files and old messages.", "q:str!", (*Run).tRecall},
-		{"skill", "Load a skill's steps, or save one when steps is given.", "name:str!; steps:str; use:str one line on when to use it; shared:bool true if every bot should have it", (*Run).tSkill},
+		{"skill", "Load a skill's steps, or save one when steps is given.", "name:str!; steps:str; use:str one line on when to use it; shared:bool for every bot", (*Run).tSkill},
 		{"routine", "Manage work that runs by itself.", "op:str! list, save, pause, resume or delete; name:str; do:str instructions; when:str 'every 30m', 'weekdays 08:00', 'mon,thu 09:30', 'daily 21:00', '2026-01-31 14:00', 'webhook', or 'watch <url or file> every 15m' (only runs on a change)", (*Run).tRoutine},
-		{"bot", "Hand a job to another bot and get its answer. A new name plus role creates that bot. Your own name plus role replaces your instructions: give the full new text.", "to:str!; job:str; role:str; ok:str the user's exact words, if they told you to change your own", (*Run).tBot},
+		{"bot", "Hand a job to another bot and get its answer. A new name plus label and instructions makes a bot. Your own name plus instructions replaces yours: give them all.", "to:str!; job:str; label:str 1 to 3 words; instructions:str; ok:str user's words asking to change yours", (*Run).tBot},
 		{"show", "Put a file in the chat, or make or update a page (one self-contained HTML file, like a report or tracker). A page button can start a routine: parent.postMessage({run:'routine name'},'*').", "path:str; page:str page title; html:str", (*Run).tShow},
 		{"ask", "Ask the user something and stop until they answer.", "q:str!; options:list; secret:str name to store a password or key under; run gets it as $env:NAME on Windows, $NAME on a Mac", (*Run).tAsk},
 	}
@@ -908,6 +908,9 @@ func (r *Run) tRun(a map[string]any) (string, error) {
 	if detail != cmd {
 		res = "[The user changed the command to: " + detail + "]\n" + res
 	}
+	if l := strings.Split(strings.TrimSpace(res), "\n"); err == nil && seesPane.MatchString(detail) && asksOne.MatchString(strings.Join(l[max(0, len(l)-10):], "\n")) { // said here and not in every bot's instructions, where it costs with each message
+		res += "\n[This waits for an answer, and that's yours to give, not the user's. Read the scripts it names. Then yes for this one time if it fits the job and harms nothing, else no. Never the option that stops it from asking again.]"
+	}
 	return res, err
 }
 
@@ -1119,28 +1122,34 @@ func (r *Run) tSkill(a map[string]any) (string, error) {
 }
 
 func (r *Run) tBot(a map[string]any) (string, error) {
-	to, job, role := strings.TrimSpace(argStr(a, "to")), argStr(a, "job"), argStr(a, "role")
+	to, job, label, about := strings.TrimSpace(argStr(a, "to")), argStr(a, "job"), oneLine(argStr(a, "label")), strings.TrimSpace(argStr(a, "instructions"))
 	S.Lock()
 	b := S.botNamed(to)
 	S.Unlock()
-	if b != nil && b.ID == r.Bot && role != "" { // "your job is..." said in the chat
-		if _, err := r.permit("Change my instructions?", clip(role, 8000), "", worry{"self", "I follow these in every message from now on.", false}, argStr(a, "ok"), false); err != nil {
+	if b != nil && b.ID == r.Bot && about != "" { // "your job is..." said in the chat
+		if _, err := r.permit("Change my instructions?", clip(about, 8000), "", worry{"self", "I follow these in every message from now on.", false}, argStr(a, "ok"), false); err != nil {
 			return "", err
 		}
 		S.Lock()
-		b.WasAbout, b.About = b.About, clip(role, 8000)
+		b.WasAbout, b.About = b.About, clip(about, 8000)
+		if label != "" {
+			b.Role = clip(label, 80)
+		}
 		S.save("bots")
 		S.Unlock()
 		hub.send(map[string]any{"type": "bots"})
 		return "Saved. Tell the user in a few words what you changed.", nil
 	}
 	if b == nil {
-		if role == "" {
+		if label == "" && about == "" {
 			return "", errors.New("no bot called " + to)
+		}
+		if about == "" || label == "" || len(strings.Fields(label)) > 6 {
+			return "", errors.New("a new bot needs both: a label of 1 to 3 words, like Video editor, and instructions: what it does, how, and what it must never do")
 		}
 		S.Lock()
 		me := S.bot(r.Bot)
-		b = &Bot{Name: clip(to, 40), Role: clip(role, 80), Provider: me.Provider, Model: me.Model}
+		b = &Bot{Name: clip(to, 40), Role: clip(label, 80), About: clip(about, 8000), Provider: me.Provider, Model: me.Model}
 		addBot(b)
 		S.Unlock()
 		hub.send(map[string]any{"type": "bots"})

@@ -55,8 +55,10 @@ func setup(t *testing.T, fn func(int, string) (string, [][2]string)) (*fake, *Bo
 	f := &fake{fn: fn}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
-	compactMu.Lock() // the test before this one may still be summing up in its own store
-	S = openStore(t.TempDir())
+	compactMu.Lock()                    // the test before this one may still be summing up in its own store
+	dir, _ := os.MkdirTemp("", "hench") // not t.TempDir, that fails the test when something is still being saved
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	S = openStore(filepath.Join(dir, "data"))
 	compactMu.Unlock()
 	S.Cfg.Providers = []Provider{{ID: "p", Name: "Fake", Kind: "openai", URL: srv.URL, Model: "big", Cheap: "small"}}
 	S.Cfg.Default = "p"
@@ -376,6 +378,26 @@ func TestWeb(t *testing.T) {
 	}
 }
 
+// A bot that makes a bot gives it a label and real instructions, not everything squeezed into the label.
+func TestBotMakesBot(t *testing.T) {
+	_, b := setup(t, nil)
+	r := newRun(b.ID, b.ID, "chat")
+	for args, want := range map[string]string{
+		`{"to":"Max"}`: "no bot called Max",
+		`{"to":"Max","label":"You are Max, one of the bots. Help with whatever comes up"}`:               "needs both",
+		`{"to":"Max","label":"You are Max, one of the bots, help with whatever","instructions":"Help."}`: "needs both",
+		`{"to":"Max","instructions":"Cut the clips."}`:                                                   "needs both",
+	} {
+		if out := r.exec("bot", json.RawMessage(args)); !strings.Contains(out, want) || S.botNamed("Max") != nil {
+			t.Errorf("%s: %s", args, out)
+		}
+	}
+	r.exec("bot", json.RawMessage(`{"to":"Max","label":"Video editor","instructions":"Cut the clips.\nNever upload."}`))
+	if m := S.botNamed("Max"); m == nil || m.Role != "Video editor" || m.About != "Cut the clips.\nNever upload." {
+		t.Fatalf("%+v", m)
+	}
+}
+
 func TestPromptSize(t *testing.T) {
 	f, b := setup(t, func(int, string) (string, [][2]string) { return "hi", nil })
 	say(b.ID, "hey")
@@ -432,7 +454,7 @@ func TestShrink(t *testing.T) {
 func TestOwnInstructions(t *testing.T) {
 	_, b := setup(t, func(n int, body string) (string, [][2]string) {
 		if n == 1 {
-			return "", [][2]string{{"bot", `{"to":"Bolt","role":"Only talk about cats"}`}}
+			return "", [][2]string{{"bot", `{"to":"Bolt","instructions":"Only talk about cats"}`}}
 		}
 		return "ok", nil
 	})

@@ -210,6 +210,7 @@ func (r *Run) insides(on, cmd, dir string) (string, worry) {
 
 var (
 	typesInto = regexp.MustCompile(`(?:^|[\s;|&(/"'])(?:tmux((?:\s+-[LSf]\s*[^\s;|&]+)*)\s+send(?:-keys)?|(?:screen|zellij)\s[^;|&\n]*?\b(?:stuff|write-chars|write))\s(` + oneCmd + `)`)
+	seesPane  = regexp.MustCompile(`tmux\s[^;|&\n]*\bcapture-?p`)
 	paneOf    = regexp.MustCompile(`(?:^|\s)-t\s*("[^"]*"|'[^']*'|[^\s"']+)`)
 	asksOne   = regexp.MustCompile(`(?im)do you want|would you like|are you sure|\[y(es)?/n|\(y(es)?/n|\by/n\b|yes/no|(proceed|continue|overwrite|replace|allow( this)?( command)?)\s*\?|^\W*1[.)]\s*(yes|allow|approve)|press (enter|y) to`)
 	saysYes   = regexp.MustCompile(`(?i)^(\d{1,2}|y|yes|a|ok)$`)

@@ -47,7 +47,7 @@ def plan(body):
     if 'keyboard' in l and 'order' in l: return one('Found it, and it ships tomorrow.',('app',{'tool':'Shop/checkout','args':{'item':'Board A, 75%, black','quantity':1,'total':'$39.00 with shipping','pay_with':'Card on file','deliver_to':'Home'}}),'Ordered. It should be here on Monday.')
     if 'ship' in l: return one('Tests pass, 3 commits ready.',('run',{'cmd':'git push origin main'}),'Pushed.')
     if 'server' in l: return one('',('run',{'cmd':'cat ~/.ssh/config'}),'Got the address.')
-    if 'only talk' in l: return one('',('bot',{'to':'Guv','role':'Keep track of what Sam has going on. Answer in one line unless asked for more. Never suggest meetings before 10.'}),'Saved.')
+    if 'only talk' in l: return one('',('bot',{'to':'Guv','instructions':'Keep track of what Sam has going on. Answer in one line unless asked for more. Never suggest meetings before 10.'}),'Saved.')
     if 'weather' in l and not done: return 'I need a key for that weather site.',[('ask',{'q':'Paste your OpenWeather key','secret':'WEATHER_KEY'})]
     if 'compare' in l:
         if not done: return 'On it. Snoop can check the prices.',[('bot',{'to':'Snoop','job':'find prices for two cheap keyboards'})]
