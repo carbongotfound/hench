@@ -746,21 +746,29 @@ func run(_ a: Act) throws -> Seen {
         }
     case "hold":  // gives a box the keyboard, for fill
         let e = try control(a.at)
-        if let (_, top) = pages(e) { AXUIElementSetAttributeValue(top, kAXFrontmostAttribute as CFString, kCFBooleanTrue) }
+        var pid: pid_t = 0
+        if let (_, top) = pages(e), AXUIElementGetPid(top, &pid) == .success, let it = NSRunningApplication(processIdentifier: pid) {
+            activate(it)
+            for _ in 0..<10 where front() != it { nap(0.15) }
+        }
         if let w = element(e, kAXWindowAttribute) { AXUIElementPerformAction(w, kAXRaiseAction as CFString) }
         nap(0.3)
         showSign(a)
         // a real click, or a popup of macOS keeps the keyboard while the browser says the box has it. Only if the box is what's on top there
         guard let p = center(e) else { throw Fail("that box isn't on the screen, so nothing was filled in. Scroll to it first") }
-        var hit: AXUIElement?
-        AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(p.x), Float(p.y), &hit)
-        var on = false
-        for _ in 0..<6 {
-            guard let h = hit else { break }
-            if CFEqual(h, e) { on = true; break }
-            hit = element(h, kAXParentAttribute)
+        var on = false, other = "something"
+        for _ in 0..<5 where !on {  // Chrome only knows after being asked once
+            var hit: AXUIElement?
+            AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(p.x), Float(p.y), &hit)
+            if let h = hit, AXUIElementGetPid(h, &pid) == .success { other = NSRunningApplication(processIdentifier: pid)?.localizedName ?? other }
+            for _ in 0..<6 {
+                guard let h = hit else { break }
+                if CFEqual(h, e) { on = true; break }
+                hit = element(h, kAXParentAttribute)
+            }
+            if !on { nap(0.2) }
         }
-        if !on { throw Fail("something is in front of that box, so nothing was filled in. Look with see") }
+        if !on { throw Fail("\(other) is in front of that box, so nothing was filled in. Look with see") }
         click(p)
         nap(0.15)
         AXUIElementSetAttributeValue(e, kAXFocusedAttribute as CFString, kCFBooleanTrue)
