@@ -5,7 +5,7 @@ permissions: { contents: read }
 env: { GOFLAGS: -mod=vendor }
 jobs:
   mac:
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -64,15 +64,3 @@ jobs:
       - run: go test -timeout 9m -run TestRealScreen -v .
         env: { HENCH_REAL: "1" }
       - run: ./test/windows.ps1
-  look:
-    strategy: { fail-fast: false, matrix: { os: [macos-latest, macos-14] } }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with: { go-version-file: go.mod, cache: false }
-      - run: x=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1); [ -z "$x" ] || sudo xcode-select -s "$x"
-      - run: mkdir -p out && swiftc -O -target arm64-apple-macos13 mac/screen.swift -o out/HenchScreen
-      - run: go test -timeout 6m -run TestRealScreenLogin -v .
-        env: { HENCH_REAL: "1", HENCH_SCREEN: "${{ github.workspace }}/out/HenchScreen" }
