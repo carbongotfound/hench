@@ -272,6 +272,11 @@ func scan(_ start: AXUIElement, _ query: String) -> [(AXUIElement, Info)] {
 func roots(_ a: NSRunningApplication, menus: Bool) -> [AXUIElement] {
     let t = tree(a)
     AXUIElementSetAttributeValue(t, "AXManualAccessibility" as CFString, kCFBooleanTrue)  // apps made with Electron only show their controls when asked
+    // Chrome and the browsers made from it hide what's in a page until they're asked like this, and then need a moment
+    if let id = a.bundleIdentifier?.lowercased(), ["chrom", "edgemac", "brave", "thebrowser", "vivaldi", "opera", "comet"].contains(where: id.contains), (attr(t, "AXEnhancedUserInterface") as Bool?) != true {
+        AXUIElementSetAttributeValue(t, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+        nap(0.8)
+    }
     var r = [window(a)].compactMap { $0 }
     if menus, let bar = element(t, kAXMenuBarAttribute) { r.append(bar) }
     return r.isEmpty ? [t] : r

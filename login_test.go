@@ -85,6 +85,7 @@ func TestRealScreenLogin(t *testing.T) {
 	chrome := func(n string) []string {
 		return []string{"--no-first-run", "--no-default-browser-check", "--user-data-dir=" + filepath.Join(tmp, n), page}
 	}
+	os.WriteFile(filepath.Join(tmp, "user.js"), []byte("user_pref(\"browser.preonboarding.enabled\", false);\nuser_pref(\"browser.aboutwelcome.enabled\", false);\nuser_pref(\"termsofuse.bypassNotification\", true);\nuser_pref(\"datareporting.policy.dataSubmissionPolicyBypassNotification\", true);\nuser_pref(\"browser.shell.checkDefaultBrowser\", false);\n"), 0600) // no welcome in front of the page
 	var all []br
 	if runtime.GOOS == "darwin" {
 		all = []br{{"Safari", []string{"open", "-a", "Safari", page}},
