@@ -415,6 +415,9 @@ func (r *Run) permitAt(title, detail, say, rule string, w worry, ok string, edit
 		w = worry{"ask", "You asked to check this kind of thing first.", false}
 	}
 	key, what := title+"\n"+detail, strings.TrimSpace(rule+"\n"+detail)
+	if strings.HasPrefix(say, answersIt) {
+		key += "\n" + say // a yes or no is for the question that was on the screen
+	}
 	r.mu.Lock()
 	no := r.denied[key]
 	r.mu.Unlock()
@@ -867,8 +870,26 @@ func (r *Run) tRun(a map[string]any) (string, error) {
 			w = hides
 		}
 	}
+	say := plainly(says, clip(oneLine(argStr(a, "doing")), 90), onWindows(d))
+	if q, screen, where := r.question(d, does); q.kind != "" {
+		if w.kind == "" || q.hard || q.kind == "buy" {
+			w = q
+		}
+		if screen == "" {
+			screen = "What it shows can't be seen from here."
+		}
+		if inside += "\nWhat's on the screen of the program it answers:\n" + screen; alone {
+			more, _ := r.insides(on, screen, where)
+			inside += more
+		}
+		l := strings.Split(screen, "\n")
+		say = answersIt + "\n\n" + strings.Join(l[max(0, len(l)-14):], "\n")
+	}
 	title := map[string]string{"send": "Send this", "buy": "Buy this", "delete": "Delete this for good", "danger": "This one is risky. Run it", "": "Run this"}[w.kind]
-	detail, err := r.permitAt(title+d.on()+"?", cmd, plainly(says, clip(oneLine(argStr(a, "doing")), 90), onWindows(d)), "run"+d.on()+": "+cmd, w, argStr(a, "ok"), true, func() string { return r.project(d, cmd, dir) + "\n" + inside })
+	if strings.HasPrefix(say, answersIt) {
+		title = "Let it answer this"
+	}
+	detail, err := r.permitAt(title+d.on()+"?", cmd, say, "run"+d.on()+": "+cmd, w, argStr(a, "ok"), true, func() string { return r.project(d, cmd, dir) + "\n" + inside })
 	if err != nil {
 		return "", err
 	}

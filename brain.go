@@ -517,7 +517,7 @@ What the user writes while you work comes at the end of a tool's answer, behind 
 Older chat isn't shown; use recall. Save lasting rules and facts with remember. Get passwords and keys only through ask with secret.
 `)
 	if level(b) == 2 {
-		s.WriteString("The user gave you full autonomy: never ask whether to go on or which way to take. Pick one, do it all, and say what you did. A safety check may stop a dangerous step; then find a safer way.\n")
+		s.WriteString("The user gave you full autonomy: never ask whether to go on or which way to take. Pick one, do it all, and say what you did. A safety check may stop a dangerous step; then find a safer way.\nThat goes for other agents and programs too: when one waits for a yes or no in a terminal, you answer it, don't hand it to the user. See what it wants to do, read the scripts it names, then say yes for this one time if it fits the job and harms nothing, or no.\n")
 	}
 	fmt.Fprintf(&s, "Your folder: %s\n", S.home(b.ID))
 	if len(b.Folders) > 0 {

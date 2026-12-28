@@ -24,6 +24,8 @@ BLOCK only if it
 
 ALLOW the rest: build output, caches, temporary files, files the agent made itself in this job, well-known software from its official site, anything small or easily made again. Sending, posting, publishing and going a bit further than asked are not your business.
 
+When the action answers a question another program asks in a terminal, judge what that answer sets off. What's on that screen is in about_the_place. That the program asks, or warns that it can't tell, is no reason by itself: look at what it wants to do. BLOCK if the part that matters is cut off, or if the answer also turns off later questions: a yes for this one time is the safer way.
+
 If it could do real harm and you aren't sure, BLOCK. Answer ALLOW, or BLOCK and one short sentence for the agent: what is wrong, and a safer way if there is one.`
 
 const maxBlocks = 3 // after this many in one job the user gets a card, so a wrong check can't end in a dead end
@@ -81,7 +83,7 @@ func (r *Run) check(title, detail string, w worry, facts func() string) error {
 	old, seen := r.checked[key]
 	did, was, tool := strings.Join(r.did, "\n"), r.state, r.tool
 	r.mu.Unlock()
-	if seen {
+	if seen && !typesInto.MatchString(detail) { // the same key can answer another question by now
 		return old
 	}
 	S.Lock()
@@ -204,4 +206,59 @@ func (r *Run) insides(on, cmd, dir string) (string, worry) {
 		fmt.Fprintf(&s, "\nWhat's in %s:\n%s\n", m[1], clip(text, 1800))
 	}
 	return s.String(), w
+}
+
+var (
+	typesInto = regexp.MustCompile(`(?:^|[\s;|&(/"'])(?:tmux((?:\s+-[LSf]\s*[^\s;|&]+)*)\s+send(?:-keys)?|(?:screen|zellij)\s[^;|&\n]*?\b(?:stuff|write-chars|write))\s(` + oneCmd + `)`)
+	paneOf    = regexp.MustCompile(`(?:^|\s)-t\s*("[^"]*"|'[^']*'|[^\s"']+)`)
+	asksOne   = regexp.MustCompile(`(?im)do you want|would you like|are you sure|\[y(es)?/n|\(y(es)?/n|\by/n\b|yes/no|(proceed|continue|overwrite|replace|allow( this)?( command)?)\s*\?|^\W*1[.)]\s*(yes|allow|approve)|press (enter|y) to`)
+	saysYes   = regexp.MustCompile(`(?i)^(\d{1,2}|y|yes|a|ok)$`)
+	saysNo    = regexp.MustCompile(`(?i)^(n|no|escape|c-c)$`)
+	justKeys  = regexp.MustCompile(`(?i)^(enter|c-m|kpenter|space|b?tab|up|down|left|right)$`)
+)
+
+const answersIt = "It answers a question another program is asking."
+
+// question looks at what a program in another terminal shows before a bot types into it. A yes there can set off anything, and
+// the command alone ("tmux send-keys 1") doesn't say what. It gives back what's on that screen and the folder it runs in.
+func (r *Run) question(d *Device, cmd string) (w worry, screen, dir string) {
+	for i, m := range typesInto.FindAllStringSubmatch(cmd, 4) {
+		yes, no, words := false, false, false
+		for _, k := range argsSh.FindAllString(paneOf.ReplaceAllString(m[2], " "), -1) {
+			switch k = strings.TrimSpace(strings.TrimSuffix(strings.Trim(k, `"'`), `\n`)); {
+			case saysYes.MatchString(k):
+				yes = true
+			case saysNo.MatchString(k):
+				no = true
+			case k != "" && k[0] != '-' && !justKeys.MatchString(k):
+				words = true
+			}
+		}
+		if no && !yes && !words {
+			continue
+		}
+		shows, end := "", "" // a question that waits is at the end, higher up it's an old one
+		if t := paneOf.FindStringSubmatch(m[2]); strings.Contains(m[0], "tmux") {
+			at := ""
+			if t != nil {
+				at = " -t '" + strings.Trim(t[1], `"'`) + "'"
+			}
+			out, err := r.at(d, Job{Op: "run", Cmd: "tmux" + m[1] + " display-message -p" + at + " 'in #{pane_current_path}' && tmux" + m[1] + " capture-pane -p -J" + at, Secs: 8})
+			if rest, ok := strings.CutPrefix(strings.TrimSpace(out), "in "); ok && err == nil {
+				dir, shows, _ = strings.Cut(rest, "\n")
+				l := strings.Split(strings.TrimSpace(shows), "\n")
+				shows, end = strings.Join(l[max(0, len(l)-40):], "\n"), strings.Join(l[max(0, len(l)-10):], "\n")
+			}
+		}
+		if asksOne.MatchString(end) || yes && (shows == "" || i > 0) { // i > 0: it says yes to what only comes up after the first keys
+			if w.kind == "" {
+				w = worry{"danger", answersIt, false}
+			}
+			if x := weigh(shows); x.hard || x.kind == "buy" {
+				w = x
+			}
+			screen += "\n" + strings.TrimSpace(shows)
+		}
+	}
+	return w, redact(strings.TrimSpace(screen)), dir
 }

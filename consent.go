@@ -66,6 +66,9 @@ var private = regexp.MustCompile(`(?i)(^|[/\\"'\s=])(\.ssh|\.gnupg|\.aws|\.kube|
 // then the one that counts is what asks even with full autonomy.
 func weigh(cmd string) worry {
 	var all []worry
+	if typesInto.MatchString(cmd) { // what's typed into another terminal runs there, so quotes don't make it just words
+		cmd += "\n" + strings.NewReplacer(`"`, " ", "'", " ").Replace(cmd)
+	}
 	if keepsKeys(cmd) {
 		all = append(all, worry{"danger", "It opens a place where passwords and keys are kept.", false})
 	}

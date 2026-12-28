@@ -42,6 +42,7 @@ def plan(body):
         if not done: return "Looking at what's in there first.",[('run',{'cmd':'ls -la /tmp | head -5'})]
         if done==1: return '',[('run',{'cmd':'rm -r /tmp/hench-e2e-junk'})]
         return 'Done. 1 folder gone, nothing else touched.',[]
+    if 'keep the game going' in l: return one("It's waiting for a yes.",('run',{'doing':'Answering the game session','cmd':'tmux -L hench-e2e send-keys -t game 1 Enter'}),'Answered it.')
     if 'mail sara' in l: return one('Wrote it. Here it is before it goes out.',('app',{'tool':'Gmail/send_email','args':{'to':'sara@example.com','subject':'Friday meeting','body':'Hi Sara,\n\nCan we move Friday to 3 pm? The room is free then.\n\nSam'},**({'ok':'and send it'} if 'and send it' in l else {})}),'Sent to Sara.')
     if 'keyboard' in l and 'order' in l: return one('Found it, and it ships tomorrow.',('app',{'tool':'Shop/checkout','args':{'item':'Board A, 75%, black','quantity':1,'total':'$39.00 with shipping','pay_with':'Card on file','deliver_to':'Home'}}),'Ordered. It should be here on Monday.')
     if 'ship' in l: return one('Tests pass, 3 commits ready.',('run',{'cmd':'git push origin main'}),'Pushed.')
