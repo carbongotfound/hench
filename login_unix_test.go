@@ -128,6 +128,14 @@ for l in sys.stdin:
 	if s := r.exec("run", json.RawMessage(`{"doing":"x","cmd":"echo [$X_COM]"}`)); !strings.Contains(s, "[]") {
 		t.Fatal("a command got it: " + s)
 	}
+	// the live picture goes as soon as the bot does something else
+	r.eye = &Eye{name: "Mac mini"}
+	if r.exec("remember", json.RawMessage(`{"fact":"x"}`)); r.live()["screen"] == nil {
+		t.Fatal("a note in between hid the screen")
+	}
+	if r.exec("run", json.RawMessage(`{"doing":"x","cmd":"echo hi"}`)); r.live()["screen"] != nil {
+		t.Fatal("still showing a screen nobody uses")
+	}
 	S.Lock()
 	sys := systemPrompt(b, b.ID)
 	S.Unlock()

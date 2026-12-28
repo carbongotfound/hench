@@ -146,6 +146,12 @@ func (r *Run) exec(name string, raw json.RawMessage) string {
 	if d, _ := deviceNamed(argStr(a, "on")); d != nil && remote[name] {
 		what += d.on()
 	}
+	if name != "screen" && name != "remember" && name != "ask" { // it went on without the screen, so nobody needs to see what's on there
+		r.mu.Lock()
+		r.eye = nil
+		r.mu.Unlock()
+		r.leaveScreens(true)
+	}
 	r.status(redact(label(name, a)), name)
 	delete(a, "doing")
 	if !slow[name] {
