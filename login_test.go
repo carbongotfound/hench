@@ -121,6 +121,10 @@ func TestRealScreenLogin(t *testing.T) {
 				}
 			}
 			if box["Your email"] == "" || box["Your secret"] == "" {
+				if runtime.GOOS == "darwin" {
+					ps, _ := exec.Command("sh", "-c", "ps -axo pid,ppid,etime,command | grep -i 'chrome\\|firefox' | grep -v 'Helper\\|grep' | cut -c1-200").Output()
+					last += "\n" + string(ps)
+				}
 				t.Fatal("no boxes: " + last)
 			}
 			for n, id := range box {

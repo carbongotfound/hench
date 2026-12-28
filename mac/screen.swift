@@ -153,7 +153,9 @@ func app(_ name: String?) throws -> NSRunningApplication {
         throw Fail("no app is in front")
     }
     let all = apps()
-    if let a = all.first(where: { $0.localizedName?.lowercased() == n }) ?? all.first(where: { $0.localizedName?.lowercased().contains(n) == true }) { return a }
+    let same = all.filter { $0.localizedName?.lowercased() == n }  // two of the same browser: the one in front, or else one with a window
+    if same.count > 1, let a = same.first(where: { $0 == front() }) ?? same.first(where: { window($0) != nil }) { return a }
+    if let a = same.first ?? all.first(where: { $0.localizedName?.lowercased().contains(n) == true }) { return a }
     if let a = all.first(where: { title(of: $0).lowercased().contains(n) }) { return a }
     throw Fail("no open app called \(name!)")
 }
@@ -268,14 +270,16 @@ func scan(_ start: AXUIElement, _ query: String) -> [(AXUIElement, Info)] {
     return out
 }
 
+var nudged: Set<pid_t> = []
+
 /// The window to look in, plus an open menu or box that sits outside of it.
 func roots(_ a: NSRunningApplication, menus: Bool) -> [AXUIElement] {
     let t = tree(a)
     AXUIElementSetAttributeValue(t, "AXManualAccessibility" as CFString, kCFBooleanTrue)  // apps made with Electron only show their controls when asked
-    // Chrome and the browsers made from it hide what's in a page until they're asked like this, and then need a moment
-    if let id = a.bundleIdentifier?.lowercased(), ["chrom", "edgemac", "brave", "thebrowser", "vivaldi", "opera", "comet"].contains(where: id.contains), (attr(t, "AXEnhancedUserInterface") as Bool?) != true {
+    // Browsers hide what's in a page until they're asked like this, and then need a moment
+    if let id = a.bundleIdentifier?.lowercased(), ["chrom", "edgemac", "brave", "thebrowser", "vivaldi", "opera", "comet", "firefox", "mozilla", "zen", "librewolf"].contains(where: id.contains) {
         AXUIElementSetAttributeValue(t, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
-        nap(0.8)
+        if nudged.insert(a.processIdentifier).inserted { nap(1) }
     }
     var r = [window(a)].compactMap { $0 }
     if menus, let bar = element(t, kAXMenuBarAttribute) { r.append(bar) }
