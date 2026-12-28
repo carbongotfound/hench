@@ -50,6 +50,7 @@ type Run struct {
 	last    string
 	said    []string
 	usage   Usage
+	logins  map[string]typedIn // by website, what the user typed into a card. Gone with the job
 	denied  map[string]bool
 	words   string           // what the user asked, when the job didn't start in this chat
 	did     []string         // the last things it did, for the safety check
@@ -568,13 +569,20 @@ Older chat isn't shown; use recall. Save lasting rules and facts with remember. 
 	if fs := shelf(b.ID); len(fs) > 0 {
 		fmt.Fprintf(&s, "Files you know from (recall searches them): %s\n", clip(strings.Join(fs, ", "), 500))
 	}
-	var ks []string
+	var ks, sites []string
 	for _, k := range vaultList() {
+		if k.Login {
+			sites = append(sites, strings.TrimSpace(k.Site+" "+k.User))
+			continue
+		}
 		what := k.ID + " = " + k.Label
 		if k.User != "" {
 			what += " (user " + k.User + ")"
 		}
 		ks = append(ks, what)
+	}
+	if len(sites) > 0 {
+		fmt.Fprintf(&s, "Logins saved for screen, do=login: %s\n", clip(strings.Join(sites, ", "), 600))
 	}
 	if len(ks) > 0 {
 		fmt.Fprintf(&s, "In the vault, for use in run as $env:NAME on Windows or $NAME on a Mac, never shown to you: %s\n", clip(strings.Join(ks, ", "), 1200))

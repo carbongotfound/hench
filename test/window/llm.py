@@ -36,6 +36,10 @@ def plan(body):
     if 'notes on my macbook' in l: # a Mac that doesn't let Hench in yet
         if done<2: return ('Opening Notes on your MacBook Air.' if not done else ''),[('screen',[{'doing':'Opening Notes','do':'open','at':'Notes','on':'MacBook Air'},{'doing':'Checking it worked','do':'see','at':'Notes','on':'MacBook Air','show':True}][done])]
         return '**The shopping list is in Notes on your MacBook Air.** Milk, eggs and coffee.',[]
+    if 'new videos up' in l: # a website that wants a login: the card, then a code
+        w=[{'doing':'Signing in','do':'login','at':'mail','text':'email'},{'doing':'Signing in','do':'login','at':'pass','text':'password'},{'doing':'Entering the code','do':'login','at':'code','text':'code'}]
+        if done<3: return ('YouTube Studio wants a login first.' if not done else ''),[('screen',w[done])]
+        return "You're in, and both videos are up.",[]
     if 'mail app' in l: # on the screen: the first step asks to use it at all, the second presses Send
         if done<2: return ('Opening Mail.' if not done else ''),[('screen',[{'doing':'Opening Mail','do':'open','at':'Mail'},{'doing':'Sending the reply','do':'press','at':'e4'}][done])]
         return 'Sent it.',[]

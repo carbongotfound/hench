@@ -71,7 +71,7 @@ type Step struct {
 }
 
 type Card struct {
-	Kind    string   `json:"kind"`           // approve, ask, secret, mac
+	Kind    string   `json:"kind"`           // approve, ask, secret, mac, login
 	Sort    string   `json:"sort,omitempty"` // for approve: send, buy, delete, danger, self, ask
 	Title   string   `json:"title"`
 	Detail  string   `json:"detail"`

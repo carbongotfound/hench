@@ -262,7 +262,7 @@ func (r *Run) do(t *Tool, a map[string]any, what string) string {
 	if out == "" {
 		out = "ok"
 	}
-	out = r.cap(redact(out))
+	out = r.cap(r.blank(redact(out)))
 	S.Lock()
 	code := userCode(r.Bot)
 	S.Unlock()
@@ -705,6 +705,26 @@ func answerCard(chat, id, do, text string) error {
 		setCard(chat, id, "answered")
 		_, err := userSent(chat, "Saved "+label+" in the vault. Use it as "+name+".", nil, "", "")
 		return err
+	case "login":
+		filled := do == "login"
+		if filled {
+			var err error
+			if text, err = checkLogin(card, text); err != nil {
+				return err
+			}
+		}
+		waitMu.Lock()
+		ch := waiting[id]
+		waitMu.Unlock()
+		if ch == nil {
+			setCard(chat, id, "expired")
+			return errors.New("that work isn't running anymore. Ask again.")
+		}
+		setCard(chat, id, map[bool]string{true: "answered", false: "denied"}[filled])
+		select {
+		case ch <- answer{filled, text}:
+		default:
+		}
 	case "mac": // go on without the rest
 		waitMu.Lock()
 		ch := waiting[id]
@@ -1003,6 +1023,9 @@ func (r *Run) tRun(a map[string]any) (string, error) {
 	j.Secs, _ = strconv.Atoi(argStr(a, "seconds"))
 	S.Lock()
 	for name, v := range S.Vault {
+		if k := S.Keys[name]; k != nil && k.Login {
+			continue
+		}
 		if strings.Contains(strings.ToLower(detail), "env:"+strings.ToLower(name)) || strings.Contains(detail, "$"+name) {
 			j.Env[name] = unseal(v)
 			keyFor(name).Used, keyFor(name).By = time.Now().UnixMilli(), r.Bot

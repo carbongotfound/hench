@@ -54,6 +54,10 @@ try:
     p,av=m.locator('.wide .ptr').bounding_box(),m.locator('.wide .av canvas').bounding_box(); f=m.evaluate("import('/lib.js').then(l=>l.api('watch',(([chat,id])=>({chat,id}))(document.querySelector('.eye').dataset.key.split('|'))))"); ok(abs(p['x']+6-i['x']-f['x']*i['width'])<3 and abs(p['y']+3-i['y']-f['y']*i['height'])<3 and p['x']+12<av['x']+av['width']/2,'the mouse is exactly where it is over there, the bot next to it')
     for x,y in ((0,0),(1,1)): m.unroute('**/api/watch'); m.route('**/api/watch',lambda r,_,x=x,y=y:r.fulfill(json={**s,'x':x,'y':y})); m.wait_for_timeout(1300); cut+=m.evaluate(SLICED)
     m.unroute('**/api/watch'); m.wait_for_timeout(1200); ok(int(open(air+'side').read())==2000,'with a sharper picture'); m.keyboard.press('Escape'); m.wait_for_selector('.wide',state='detached'); m.click('.eye .glass'); m.click('.wide .glass'); m.wait_for_selector('.wide',state='detached'); m.wait_for_timeout(1300); ok(m.locator('.eye .glass img').count()==1 and int(open(air+'side').read())==0,'Esc or another click makes it small, and the bot goes on')
-    ok(not cut,f'and the bot is whole in there too {cut}'); m.click('.eye .btn:text-is("Stop")'); m.wait_for_function("()=>!document.querySelector('.eye, .busy')",timeout=4000); ok(True,'Stop stops the bot'); b.close()
+    ok(not cut,f'and the bot is whole in there too {cut}'); m.click('.eye .btn:text-is("Stop")'); m.wait_for_function("()=>!document.querySelector('.eye, .busy')",timeout=4000); ok(True,'Stop stops the bot')
+    # the MacBook is off: nothing to switch on there
+    os.remove(air+'hands'); os.remove(air+'eyes'); apps[1].terminate(); m.wait_for_function("()=>import('/app.js').then(async x=>{await x.load();return x.st.computers.some(c=>!c.online)})",timeout=30000)
+    m.evaluate("import('/forms.js').then(m=>m.settings('rules'))"); m.wait_for_selector('dialog >> text=Not connected right now',timeout=6000); m.locator('dialog .gr >> nth=1').scroll_into_view_if_needed(); shot('9-off'); ok(m.locator('dialog .btn:text-is("Open")').count()==0 and 'MacBook Air' in m.inner_text('dialog') and m.locator('dialog .yes').count()==1,'a Mac that is off shows no switches')
+    b.close()
 finally: [x.terminate() for x in apps]; llm.terminate()
 print('FAILED:',bad)

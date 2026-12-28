@@ -236,6 +236,10 @@ details.steps summary:hover { color: var(--ink); }
 .card .done { color: var(--faint); font-size: 14.5px; margin-top: 6px; }
 .card input { flex: 1; min-width: 160px; }
 .card.mac .w { margin-bottom: 6px; }
+.card .two { display: grid; gap: 8px; margin-top: 13px; }
+.card .two input { width: 100%; }
+.card .keep { display: flex; align-items: center; justify-content: space-between; margin-top: 13px; }
+.card.login .hint { margin-top: 12px; }
 .yes { display: inline-flex; align-items: center; gap: 6px; color: var(--dim); }
 .yes svg { width: 17px; height: 17px; }
 .eye { width: fit-content; max-width: 100%; min-width: min(420px, 100%); margin-top: 20px; border: 1px solid var(--ring); border-radius: calc(var(--r) + 4px); overflow: hidden; }

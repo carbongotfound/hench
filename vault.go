@@ -15,7 +15,8 @@ type Key struct {
 	Site  string `json:"site"`
 	T     int64  `json:"t"`
 	Used  int64  `json:"used"`
-	By    string `json:"by"` // the bot that used it last
+	By    string `json:"by"`              // the bot that used it last
+	Login bool   `json:"login,omitempty"` // for signing in to its website and nothing else, so commands don't get it
 }
 
 var notName = regexp.MustCompile(`[^A-Z0-9]+`)

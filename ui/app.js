@@ -1,4 +1,4 @@
-import { ver, $, api, go, icon, ib, btn, day, when, size, md, dialog, confirmBox, askText, menu, note, copy, download, pickFile, gr, bx, ln, act, chips, find } from './lib.js'
+import { ver, $, api, go, icon, ib, btn, day, when, size, md, dialog, confirmBox, askText, menu, note, copy, download, pickFile, gr, bx, ln, act, chips, find, sw } from './lib.js'
 import { avatar, move } from './avatar.js'
 import { sheet, sheetOf } from './stand.js'
 import { newBot, editGroup, newGroup, editSection, settings, start, nearLimit, macRows } from './forms.js'
@@ -326,6 +326,18 @@ function cardView(m) {
     const name = st.computers.find(x => x.id === (c.rule || ''))?.name || 'that Mac'
     return $('div', { cls: 'card mac' + (open ? ' open' : '') }, $('h3', {}, c.title), open ? [$('p', { cls: 'w' }, `macOS wants you to flip these yourself. Open shows the switch on ${name}, and I carry on once both are on.`), macRows(c.rule || '', name, c.options || []), $('div', { cls: 'row' }, btn('Go on without', () => send('deny'), 'quiet'))]
       : $('div', { cls: 'done' }, c.state === 'allowed' ? 'Switched on' : 'Went on without'))
+  }
+  if (c.kind === 'login') { // Hench types it into that website, the bot never gets it
+    if (!open) return $('div', { cls: 'card ask' }, $('h3', {}, c.title), $('div', { cls: 'done' }, { answered: 'Filled in', denied: 'Not now' }[c.state] || cards[c.state]))
+    const code = c.sort === 'code', u = $('input', { cls: 'in', value: c.detail || '', placeholder: 'Email or username', 'aria-label': 'Email or username', autocomplete: 'off', spellcheck: false, autocapitalize: 'off' })
+    const p = $('input', { cls: 'in', type: code ? 'text' : 'password', placeholder: code ? 'Code' : 'Password', 'aria-label': code ? 'Code' : 'Password', autocomplete: 'off', spellcheck: false, required: true, ...(code ? { inputMode: 'numeric' } : {}) })
+    let keep = true
+    const eye = ib('eye', 'Show what you typed', () => { p.type = p.type === 'password' ? 'text' : 'password'; eye.classList.toggle('on', p.type === 'text') }, 's'), hint = $('p', { cls: 'hint' })
+    const says = () => hint.textContent = code ? 'Used once and not kept.' : keep ? `Hench types it in, the AI never sees it. Kept in the vault for this website only, locked with ${safe()}.` : 'Hench types it in, the AI never sees it. Forgotten when this job is done.'
+    says()
+    return $('form', { cls: 'card ask open login', onsubmit: go(e => { e.preventDefault(); return send('login', JSON.stringify({ user: u.value, pass: p.value, save: keep })) }) }, $('h3', {}, c.title), $('div', { cls: 'w' }, c.say), c.warn && $('div', { cls: 'w' }, c.warn),
+      $('div', { cls: 'two' }, !code && u, code ? p : $('div', { cls: 'eyed' }, p, eye)), !code && $('label', { cls: 'keep' }, $('span', {}, 'Save it in the vault'), sw('Save it in the vault', keep, v => { keep = v; says() })),
+      $('div', { cls: 'row' }, $('button', { cls: 'btn go' }, code ? 'Enter it' : 'Sign in'), btn('Not now', () => send('deny'), 'quiet')), hint)
   }
   if (c.kind === 'secret') {
     const i = $('input', { cls: 'in', type: 'password', placeholder: 'Paste it here', 'aria-label': c.title, autocomplete: 'off' })

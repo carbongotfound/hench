@@ -39,6 +39,8 @@ type Act struct {
 	Secs float64 `json:"secs,omitempty"`
 	Sure bool    `json:"sure,omitempty"` // the user said yes to this one
 	PID  int     `json:"pid,omitempty"`  // peek: the app to look at
+	Fill string  `json:"fill,omitempty"` // fill: email, password or code
+	Page string  `json:"page,omitempty"` // fill: the only website it may go to
 	Sign
 }
 
@@ -105,17 +107,18 @@ type Seen struct {
 	What string `json:"what,omitempty"` // the control that's about
 
 	// what "what" finds out before anything is touched
-	Role   string `json:"role,omitempty"`
-	Name   string `json:"name,omitempty"`
-	App    string `json:"app,omitempty"`
-	Window string `json:"window,omitempty"`
-	Secret bool   `json:"secret,omitempty"` // a password box
-	Own    bool   `json:"own,omitempty"`    // Hench's own window
-	Idle   int    `json:"idle,omitempty"`   // milliseconds since anyone touched the mouse or keyboard
-	Need   string `json:"need,omitempty"`   // nothing was done yet: macOS doesn't allow hands or eyes
-	Hands  bool   `json:"hands,omitempty"`  // what macOS allows: using apps, and looking at the screen
-	Eyes   bool   `json:"eyes,omitempty"`
-	Err    string `json:"err,omitempty"`
+	Role   string   `json:"role,omitempty"`
+	Name   string   `json:"name,omitempty"`
+	App    string   `json:"app,omitempty"`
+	Window string   `json:"window,omitempty"`
+	Secret bool     `json:"secret,omitempty"` // a password box
+	Own    bool     `json:"own,omitempty"`    // Hench's own window
+	Site   []string `json:"site,omitempty"`   // the addresses of the page a control is in and the ones around it, from the browser
+	Idle   int      `json:"idle,omitempty"`   // milliseconds since anyone touched the mouse or keyboard
+	Need   string   `json:"need,omitempty"`   // nothing was done yet: macOS doesn't allow hands or eyes
+	Hands  bool     `json:"hands,omitempty"`  // what macOS allows: using apps, and looking at the screen
+	Eyes   bool     `json:"eyes,omitempty"`
+	Err    string   `json:"err,omitempty"`
 
 	PID  int     `json:"pid,omitempty"` // the app a step was in, for peek
 	PX   float64 `json:"px,omitempty"`  // peek: where the pointer is in the picture, 0 to 1
@@ -124,7 +127,7 @@ type Seen struct {
 }
 
 var screenTool = Tool{"screen", "Use apps on the screen when no command or connected app can do it. open an app, find lists controls with ids, then press, set or read them. see takes a picture, xy are its pixels. End with see and show, to check it and show the user.",
-	"do:str! open, focus, close, find, press, set, read, see, click, double, right, drag, scroll, type, key or wait; at:str id like e12, app or window; text:str to type, set or find, keys like ctrl+s, up or down; xy:str 640,360, two spots for drag; secs:int; show:bool picture into the chat; risk:str send, buy or delete, if it does that; ok:str as for run", (*Run).tScreen}
+	"do:str! open, focus, close, find, press, set, read, see, click, double, right, drag, scroll, type, key, login or wait; at:str id like e12, app or window; text:str to type, set or find, keys like ctrl+s, up or down, for login which box at is: email, password or code; xy:str 640,360, two spots for drag; secs:int; show:bool picture into the chat; risk:str send, buy or delete, if it does that; ok:str as for run", (*Run).tScreen}
 
 // screenWorks is off where there's no screen to use, like a server.
 var screenWorks = runtime.GOOS != "linux" || os.Getenv("HENCH_SCREEN") != ""
@@ -185,6 +188,9 @@ func (a Act) do(ctx context.Context) (Seen, error) {
 	}
 	screenMu.Lock()
 	defer screenMu.Unlock()
+	if a.Do == "fill" {
+		return a.fill(ctx)
+	}
 	if a.Do == "scroll" {
 		a.Text = strings.ToLower(a.Text)
 	}
@@ -210,6 +216,9 @@ func (a Act) do(ctx context.Context) (Seen, error) {
 		}
 		if err := offLimits(a.Do, w); err != nil {
 			return Seen{}, err
+		}
+		if press, _ := presses(a.Text); reveals.MatchString(w.Name) && !labelled.MatchString(w.Role) && (a.Do == "press" || a.Do == "click" || a.Do == "double" || a.Do == "key" && press) {
+			return Seen{}, errors.New("that would put a password on the screen, so it wasn't pressed")
 		}
 		if kind := a.risk(w); kind != "" && !a.Sure {
 			return Seen{Hold: kind, What: w.button()}, nil
@@ -371,7 +380,7 @@ func offLimits(do string, w Seen) error {
 	case writes && shells.MatchString(w.App):
 		return errors.New("typing into a terminal isn't allowed. Use run, so the command gets checked")
 	case w.Secret && do != "key":
-		return errors.New("that's a password box. Ask the user to fill it in themselves")
+		return errors.New("that's a password box, and only Hench types there. On a website use do=login with at=its id and text=password, and the same for the box for the email or a code. The user fills in a card, or it's in the vault. Anywhere else ask them to type it themselves")
 	}
 	return nil
 }
@@ -407,8 +416,8 @@ func (r *Run) tScreen(a map[string]any) (string, error) {
 	}
 	secs, _ := strconv.ParseFloat(argStr(a, "secs"), 64)
 	act := Act{Do: strings.ToLower(argStr(a, "do")), At: argStr(a, "at"), Text: argStr(a, "text"), X: xy[0], Y: xy[1], ToX: xy[2], ToY: xy[3], Secs: secs}
-	if act.Do != "wait" && act.Do != "find" && act.Do != "see" && act.Do != "read" && !touches[act.Do] {
-		return "", errors.New("do is one of open, focus, close, find, press, set, read, see, click, double, right, move, drag, scroll, type, key and wait")
+	if act.Do != "wait" && act.Do != "find" && act.Do != "see" && act.Do != "read" && act.Do != "login" && !touches[act.Do] {
+		return "", errors.New("do is one of open, focus, close, find, press, set, read, see, click, double, right, move, drag, scroll, type, key, login and wait")
 	}
 	d, err := deviceNamed(argStr(a, "on"))
 	if err != nil {
@@ -438,6 +447,10 @@ func (r *Run) tScreen(a map[string]any) (string, error) {
 		S.save("config")
 		S.Unlock()
 		hub.send(map[string]any{"type": "config"})
+	}
+	if act.Do == "login" {
+		r.brake(d)
+		return r.login(d, act.Sign, act.At, act.Text)
 	}
 	act.moves(act.Do)
 	r.mu.Lock()

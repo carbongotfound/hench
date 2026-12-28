@@ -318,10 +318,16 @@ func (h *hands) do(ctx context.Context, a Act) (Seen, error) {
 			w.focus()
 		}
 		return say(err)
-	case "press", "set", "read":
+	case "press", "set", "read", "hold":
 		el, err := h.control(a.At)
 		if err != nil {
 			return Seen{}, err
+		}
+		if a.Do == "hold" { // gives a box the keyboard, for fill
+			showSign(a)
+			h.windowOf(el, wnd{}).focus()
+			time.Sleep(200 * time.Millisecond)
+			return say(call(el, 3))
 		}
 		if a.Do == "read" {
 			return Seen{Text: read(el)}, nil
@@ -834,10 +840,46 @@ func (h *hands) what(a Act) (Seen, error) {
 	if !s.Own {
 		s.PID = int(w.pid)
 	}
+	if el != nil && webBrowsers.MatchString(w.app) && (a.Text == "set" || a.Text == "type") {
+		s.Site = h.pages(el)
+	}
 	if w.admin {
 		return s, errors.New("that app runs as administrator, so Windows doesn't let anything click in it. Close it and open it normally")
 	}
 	return s, nil
+}
+
+// pages walks up from a control through every page it's in and gives their addresses, which the browser fills in and a page can't.
+// The whole way up, or nothing.
+func (h *hands) pages(el com) (urls []string) {
+	var walk com
+	if call(h.auto, 16, uintptr(unsafe.Pointer(&walk))) != nil {
+		return nil
+	}
+	defer drop(walk)
+	call(el, 1)
+	for range 500 {
+		if kindOf(intOf(el, 21)) == "document" {
+			u := ""
+			if p := canSet.of(el); p != nil {
+				u = strOf(p, 4)
+				drop(p)
+			}
+			urls = append(urls, u) // an empty one counts too: then it isn't certain
+		}
+		var up com
+		err := call(walk, 3, uintptr(unsafe.Pointer(el)), uintptr(unsafe.Pointer(&up)))
+		drop(el)
+		if err != nil {
+			return nil
+		}
+		if up == nil {
+			return urls
+		}
+		el = up
+	}
+	drop(el)
+	return nil
 }
 
 // windowOf walks up from a control to the window it's in.

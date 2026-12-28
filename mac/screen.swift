@@ -18,6 +18,7 @@ struct Act: Decodable {
 struct Seen: Codable {
     var text, pic, role, name, app, window, err, need: String?
     var secret, own, hands, eyes: Bool?
+    var site: [String]?
     var idle, pid: Int?
     var px, py: Double?
     var wins: String?
@@ -314,6 +315,19 @@ func center(_ e: AXUIElement) -> CGPoint? { info(e).flatMap { $0.frame.width > 0
 
 // ---- before anything is touched: what is it about ----
 
+/// Every page a control is in, by the address the browser gives it, and the app at the top. The whole way up, or nothing.
+func pages(_ start: AXUIElement) -> ([String], AXUIElement)? {
+    var e = start, urls: [String] = []
+    for _ in 0..<500 {
+        let role = (attr(e, kAXRoleAttribute) as String?) ?? ""
+        if role == "AXWebArea" { urls.append((attr(e, "AXURL") as URL?)?.absoluteString ?? "") }  // an empty one counts too: then it isn't certain
+        if role == kAXApplicationRole as String { return (urls, e) }
+        guard let up = element(e, kAXParentAttribute) else { return nil }
+        e = up
+    }
+    return nil
+}
+
 func what(_ a: Act) throws -> Seen {
     try needHands()
     var e: AXUIElement?, it = front()
@@ -336,8 +350,14 @@ func what(_ a: Act) throws -> Seen {
     }
     var pid: pid_t = 0
     if let e, AXUIElementGetPid(e, &pid) == .success, let a = NSRunningApplication(processIdentifier: pid) { it = a }
+    var site: [String]?
+    if let e, a.text == "set" || a.text == "type", let (urls, top) = pages(e) {
+        site = urls
+        if AXUIElementGetPid(top, &pid) == .success, let a = NSRunningApplication(processIdentifier: pid) { it = a }  // Safari's pages are in a program of their own
+    }
     var s = Seen(app: it?.localizedName ?? "", window: it.map(title) ?? "")
     s.pid = it.map { Int($0.processIdentifier) }
+    s.site = site
     let path = it?.executableURL?.path ?? ""
     s.own = it?.bundleIdentifier == "app.hench" || path.contains("/Hench.app/") || path.hasSuffix("/HenchWindow")
     if let i = e.flatMap(info) {
@@ -713,6 +733,13 @@ func run(_ a: Act) throws -> Seen {
             nap(0.05)
             try type(a.text ?? "")
         }
+    case "hold":  // gives a box the keyboard, for fill
+        let e = try control(a.at)
+        if let (_, top) = pages(e) { AXUIElementSetAttributeValue(top, kAXFrontmostAttribute as CFString, kCFBooleanTrue) }
+        if let w = element(e, kAXWindowAttribute) { AXUIElementPerformAction(w, kAXRaiseAction as CFString) }
+        nap(0.3)
+        showSign(a)
+        AXUIElementSetAttributeValue(e, kAXFocusedAttribute as CFString, kCFBooleanTrue)
     case "type":
         showSign(a)
         try type(a.text ?? "")

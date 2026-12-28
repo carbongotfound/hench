@@ -383,14 +383,15 @@ export const LEVELS = [
 ]
 export const sureFree = who => confirmBox('Full autonomy?', `Then ${who} can send, delete for good and run risky commands without asking you. A small AI looks at the deleting and the risky commands first and stops what could do real harm. Nothing checks what gets sent. It can miss something, and some things can't be undone.`, 'Turn on', false)
 const allOn = () => $('span', { cls: 'yes' }, icon('check'), 'On')
-const macSays = {} // what each Mac said last, so nothing jumps when the page is drawn again
+const macSays = {} // what each Mac said last, so nothing jumps when the page is drawn again. Words instead of its switches when it's off or something went wrong
 function macs() {
   const l = st.computers.filter(c => c.os === 'darwin')
   if (!l.length || st.config.screen === 'off') return
   return gr(l.length > 1 ? 'What macOS allows on your Macs' : 'What macOS allows', null, l.map(c => {
-    const box = $('div', { cls: 'bx' }), draw = () => { const v = macSays[c.id], left = v && ['hands', 'eyes'].filter(k => !v[k]); box.replaceChildren(...[l.length > 1 && $('div', { cls: 'ln' }, $('span', { cls: 'pc' }, icon(c.kind || 'desktop')), $('span', { cls: 'x' }, $('b', {}, c.name), !left?.length && $('small', {}, left ? 'Bots can use the apps on it' : v || 'Checking…')), left?.length === 0 && allOn()), left?.length ? macRows(c.id, c.name, left) : l.length < 2 && ln(c.name, left ? 'Bots can use the apps on it' : v || 'Checking…', left && allOn())].flat().filter(Boolean)) }
+    const box = $('div', { cls: 'bx' }), draw = () => { const v = macSays[c.id], left = v?.trim ? null : v && ['hands', 'eyes'].filter(k => !v[k]); box.replaceChildren(...[l.length > 1 && $('div', { cls: 'ln' }, $('span', { cls: 'pc' }, icon(c.kind || 'desktop')), $('span', { cls: 'x' }, $('b', {}, c.name), !left?.length && $('small', {}, left ? 'Bots can use the apps on it' : v || 'Checking…')), left?.length === 0 && allOn()), left?.length ? macRows(c.id, c.name, left) : l.length < 2 && ln(c.name, left ? 'Bots can use the apps on it' : v || 'Checking…', left && allOn())].flat().filter(Boolean)) }
     const look = async () => {
-      macSays[c.id] = c.online ? await api('screens', { id: c.id }).catch(e => e.message) : 'Not connected right now'
+      const on = st.computers.find(x => x.id === c.id)?.online // it can come and go while this is open
+      macSays[c.id] = on ? await api('screens', { id: c.id }).catch(e => e.message) : 'Not connected right now'
       const v = macSays[c.id]
       if (box.isConnected) { draw(); if (!(v.hands && v.eyes)) setTimeout(() => box.isConnected && look(), 2500) }
     }
