@@ -41,7 +41,7 @@ func TestLearn(t *testing.T) {
 	if len(f.reqs) != calls+1 || f.reqs[calls]["model"] != "small" {
 		t.Fatal("wanted one look with the small model", len(f.reqs)-calls)
 	}
-	mem, theirs := memoryFor(b.ID, "shop"), memoryFor(other.ID, "shop")
+	mem, theirs := memoryFor(b.ID, "shop", ""), memoryFor(other.ID, "shop", "")
 	if !strings.Contains(mem, "D:/work") || strings.Contains(mem, "C:/work") || !strings.Contains(mem, "table") || !strings.Contains(mem, "Fridays") {
 		t.Fatal(mem)
 	}

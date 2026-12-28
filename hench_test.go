@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/png"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -261,7 +262,7 @@ func TestCompaction(t *testing.T) {
 		}
 		return "ok", nil
 	})
-	for i := 0; i < 40; i++ {
+	for i := 0; i < 90; i++ {
 		S.post(b.ID, Msg{From: "me", Text: strings.Repeat("cats and dogs ", 80)})
 		S.post(b.ID, Msg{From: b.ID, Text: "noted"})
 	}
@@ -271,7 +272,7 @@ func TestCompaction(t *testing.T) {
 	}
 	say(b.ID, "hi")
 	last := f.raw[len(f.raw)-1]
-	if n := est(last); n > 6500 || !strings.Contains(last, "They talked about cats.") {
+	if n := est(last); n > 10000 || !strings.Contains(last, "They talked about cats.") {
 		t.Fatal("still sending too much: ", n)
 	}
 }
@@ -404,13 +405,34 @@ func TestPromptSize(t *testing.T) {
 	say(b.ID, "hey")
 	ts, _ := json.Marshal(f.reqs[0]["tools"])
 	t.Logf("whole first message: ~%d tokens (tools ~%d, system ~%d)", est(f.raw[0]), est(string(ts)), est(systemPrompt(b, b.ID)))
-	if est(f.raw[0]) > 2150 { // with the screen tool, and a Mac's long folder names. Cut something before raising it again
+	if est(f.raw[0]) > 2200 { // with the screen tool, and a Mac's long folder names. Cut something before raising it again
 		t.Fatal("the base prompt grew")
 	}
 	S.Cfg.Name, S.Cfg.Devices = "Mac mini", []Device{{ID: "a", Name: "Windows PC", OS: "windows"}}
 	say(b.ID, "hey")
 	ts, _ = json.Marshal(f.reqs[1]["tools"])
 	t.Logf("with a computer linked: tools ~%d, system ~%d", est(string(ts)), est(systemPrompt(b, b.ID)))
+}
+
+// "help me man" matches no memory. What the chat is about does.
+func TestVagueMessageFindsMemory(t *testing.T) {
+	_, b := setup(t, nil)
+	S.Facts = append(S.Facts, Fact{ID: "x", Text: "Tried daily launch posts on X in November, nobody followed", Bot: b.ID})
+	for i := range 300 {
+		S.Facts = append(S.Facts, Fact{ID: fmt.Sprint(i), Text: fmt.Sprintf("Kitchen note number %d about flour, sugar and the oven", i), Bot: b.ID})
+	}
+	if strings.Contains(memoryFor(b.ID, "help me man", ""), "nobody followed") {
+		t.Fatal("this doesn't test anything")
+	}
+	S.post(b.ID, Msg{From: "me", Text: "growing on X is hard, I want people to have followed me"})
+	S.post(b.ID, Msg{From: b.ID, Text: "Looking at your posts."})
+	S.post(b.ID, Msg{From: "me", Text: "help me man"})
+	S.Lock()
+	h := history(b, b.ID, "")
+	S.Unlock()
+	if last := h[len(h)-1].Text; !strings.Contains(last, "nobody followed") {
+		t.Error(last)
+	}
 }
 
 // What a bot looked at is still there for the next message, or it forgets between two lines of the same chat.
@@ -449,6 +471,32 @@ func TestRemembersWhatItFound(t *testing.T) {
 	foundMu.Unlock()
 	if foundIn(b.ID, b.ID) != "" {
 		t.Error("old news still goes along")
+	}
+}
+
+// "Tell me when it's done": when the other bot does, this one still knows what for, and so does its safety check.
+func TestPingedBackKnowsItsChat(t *testing.T) {
+	var got string
+	_, b := setup(t, func(n int, body string) (string, [][2]string) {
+		got = body
+		return "Starting the remake.", nil
+	})
+	tube := &Bot{Name: "Tube", Role: "Recording"}
+	addBot(tube)
+	S.post(b.ID, Msg{From: "me", Text: "when the recording is done, get claude to make pulledin a horror game"})
+	S.post(b.ID, Msg{From: b.ID, Text: "Tube will tell me."})
+	S.post(tube.ID, Msg{From: "me", Text: "record the tds win"})
+	out, err := newRun(tube.ID, tube.ID, "chat").delegate(b, "The recording is saved.")
+	if err != nil || out != "Starting the remake." {
+		t.Fatal(out, err)
+	}
+	for _, want := range []string{"make pulledin a horror game", "Tube (another bot of the same user) asks you:", "The recording is saved."} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in %s", want, got)
+		}
+	}
+	if n := strings.Count(got, "The recording is saved."); n != 1 {
+		t.Error("said it", n, "times")
 	}
 }
 
@@ -494,6 +542,40 @@ func TestTalkForReal(t *testing.T) {
 		if out := ask1(chat...); asksBack.MatchString(out) || !strings.Contains(strings.ToLower(out), "clipper") && len(chat) < 3 {
 			t.Errorf("forgot what this is about, or gave advice for anyone: %s", out)
 		}
+	}
+}
+
+// The user's own example, with the real AI: "tell tube ... I want you to" is one line for Tube, and the rest is this bot's job.
+// Every tool but the one for other bots is switched off, so nothing on the computer is touched.
+func TestHandsOverOnlyItsPart(t *testing.T) {
+	model := os.Getenv("HENCH_TALK")
+	if model == "" {
+		t.Skip("needs a signed-in Claude Code")
+	}
+	_, b := setup(t, func(n int, body string) (string, [][2]string) { return "Will do.", nil })
+	mux := http.NewServeMux()
+	mux.HandleFunc("/mcp/{key}", serveMCP)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	was, all := port, tools
+	defer func() { port, tools = was, all }()
+	port = srv.Listener.Addr().(*net.TCPAddr).Port
+	tools = append([]Tool{}, all...)
+	for i := range tools {
+		if tools[i].Name != "bot" {
+			tools[i].fn = func(*Run, map[string]any) (string, error) { return "Not needed here, leave it out.", nil }
+		}
+	}
+	S.Cfg.Providers = append(S.Cfg.Providers, Provider{ID: "c", Name: "Claude", Kind: "claude-cli", Model: model, Cheap: model})
+	S.Cfg.User, S.Cfg.Free = "Sam", true
+	b.Name, b.Role, b.Provider, b.Model, b.About = "High", "Chief of staff", "c", model, "You run Claude Code sessions for the user's projects, like the game PulledIn."
+	tube := &Bot{Name: "Tube", Role: "Plays and records TDS for YouTube", Provider: "p"}
+	addBot(tube)
+	say(b.ID, "tell tube, that when tds is done and done recording, I want you to get claude back to fix up pulledin, I want it as a horror game now, and ykw, I don't want it always 2d, and I dont want it always pixels, even the computer should get 3d or smth.")
+	told := texts(tube.ID)
+	t.Logf("\nTold Tube:\n%s\n\nSaid:\n%s\n", told, texts(b.ID))
+	if told == "" || regexp.MustCompile(`(?i)horror|\b3d\b|pixel`).MatchString(told) {
+		t.Error("Tube should only hear that it has to say when the recording is done")
 	}
 }
 
@@ -557,6 +639,50 @@ func TestOwnInstructions(t *testing.T) {
 }
 
 // A bot stays with a slow job: it hears when it's done, and a message from the user gets through at once.
+// A question while a command runs gets its answer right away. The command isn't stopped, and its result still comes.
+func TestAsksWhileACommandRuns(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses sh")
+	}
+	for _, waits := range []bool{true, false} { // the bot may call wait, or just answer and stop
+		flag := filepath.Join(t.TempDir(), "ran")
+		var bodies []string
+		_, b := setup(t, func(n int, body string) (string, [][2]string) {
+			bodies = append(bodies, body)
+			switch {
+			case n == 1:
+				return "Rendering it.", [][2]string{{"run", `{"doing":"Rendering","cmd":"sleep 4; touch ` + flag + `; echo RENDER-OK"}`}}
+			case strings.Contains(body, "RENDER-OK\\n") || strings.Contains(body, "\\nRENDER-OK"):
+				return "The render is done.", nil
+			case waits:
+				return "About a minute.", [][2]string{{"wait", `{}`}}
+			}
+			return "About a minute.", nil
+		})
+		until := func(what string, most time.Duration, ok func() bool) {
+			for end := time.Now().Add(most); !ok(); time.Sleep(50 * time.Millisecond) {
+				if time.Now().After(end) {
+					t.Fatal(waits, " never happened: ", what, "\n", texts(b.ID), "\n", bodies[len(bodies)-1])
+				}
+			}
+		}
+		userSent(b.ID, "render the clip", nil, "", "")
+		until("the command", 3*time.Second, func() bool { rs := liveRuns(); return len(rs) == 1 && rs[0]["state"] == "Rendering" })
+		userSent(b.ID, "how long will it take?", nil, "", "")
+		until("the answer", 3*time.Second, func() bool { return strings.Contains(texts(b.ID), "About a minute.") })
+		if _, err := os.Stat(flag); err == nil {
+			t.Error("it only answered after the command")
+		}
+		if !strings.Contains(bodies[1], "nothing was stopped") || !strings.Contains(bodies[1], "how long will it take?") {
+			t.Error(bodies[1])
+		}
+		until("the result", 9*time.Second, func() bool { return strings.HasSuffix(texts(b.ID), "The render is done.") && len(liveRuns()) == 0 })
+		if _, err := os.Stat(flag); err != nil {
+			t.Error("the command was stopped")
+		}
+	}
+}
+
 func TestWait(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses sh")

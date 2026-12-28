@@ -81,7 +81,7 @@ func init() {
 		{"recall", "Search your memory, your files and old messages.", "q:str!", (*Run).tRecall},
 		{"skill", "Load a skill's steps, or save one when steps is given.", "name:str!; steps:str; use:str one line on when to use it; shared:bool for every bot", (*Run).tSkill},
 		{"routine", "Manage work that runs by itself.", "op:str! list, save, pause, resume or delete; name:str; do:str instructions; when:str 'every 30m', 'weekdays 08:00', 'mon,thu 09:30', 'daily 21:00', '2026-01-31 14:00', 'webhook', or 'watch <url or file> every 15m' (only runs on a change)", (*Run).tRoutine},
-		{"bot", "Hand a job to another bot and get its answer. A new name plus label and instructions makes a bot. Your own name plus instructions replaces yours: give them all.", "to:str!; job:str; label:str 1 to 3 words; instructions:str; ok:str user's words asking to change yours", (*Run).tBot},
+		{"bot", "Give another bot its part, or have it message you once something is done. \"I want you to\" means you: keep that job and tell the other only what's meant for it. A new name plus label and instructions makes a bot. Your own name plus instructions replaces yours: give them all.", "to:str!; job:str; label:str 1 to 3 words; instructions:str; ok:str user's words asking to change yours", (*Run).tBot},
 		{"show", "Put a file in the chat, or make or update a page (one self-contained HTML file, like a report or tracker). A page button can start a routine: parent.postMessage({run:'routine name'},'*').", "path:str; page:str page title; html:str", (*Run).tShow},
 		{"ask", "Ask the user something and stop until they answer.", "q:str!; options:list; secret:str name to store a password or key under; run gets it as $env:NAME on Windows, $NAME on a Mac", (*Run).tAsk},
 	}
@@ -148,6 +148,95 @@ func (r *Run) exec(name string, raw json.RawMessage) string {
 	}
 	r.status(redact(label(name, a)), name)
 	delete(a, "doing")
+	if !slow[name] {
+		return r.heard(r.do(t, a, what))
+	}
+	g := &going{what: what, done: make(chan struct{})}
+	go func() {
+		defer close(g.done)
+		defer func() {
+			if p := recover(); p != nil {
+				g.out = fmt.Sprint("Error: ", p)
+			}
+		}()
+		g.out = r.do(t, a, what)
+	}()
+	if r.stay(g) {
+		return r.heard(g.out)
+	}
+	r.mu.Lock()
+	r.going = append(r.going, g)
+	r.mu.Unlock()
+	return r.heard("Still running, nothing was stopped: " + what + ". Answer the user first. Then call wait, it gives you the result.")
+}
+
+// slow are the tools that can take a while. When the user writes meanwhile, they go on in the back and the bot can answer.
+var slow = map[string]bool{"run": true, "bot": true, "web": true, "app": true}
+
+type going struct {
+	what, out string
+	done      chan struct{}
+}
+
+// stay waits for a tool, but not longer than until the user writes something.
+func (r *Run) stay(g *going) bool {
+	grace := 5 // about to finish anyway
+	for {
+		select {
+		case <-g.done:
+			return true
+		case <-time.After(200 * time.Millisecond):
+		}
+		r.mu.Lock()
+		said := len(r.pending) > 0
+		r.mu.Unlock()
+		if said {
+			if grace--; grace <= 0 {
+				return false
+			}
+		}
+	}
+}
+
+// finished hands over the results of what went on in the back.
+func (r *Run) finished() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, left := "", r.going[:0]
+	for _, g := range r.going {
+		select {
+		case <-g.done:
+			s += "\n\n[Finished: " + g.what + "]\n" + g.out
+		default:
+			left = append(left, g)
+		}
+	}
+	r.going = left
+	return s
+}
+
+// back waits for something in the back to finish, the user to write, or the time to run out.
+func (r *Run) back(most time.Duration) (busy bool) {
+	for end := time.Now().Add(most); ; time.Sleep(200 * time.Millisecond) {
+		r.mu.Lock()
+		all, done, said := len(r.going), 0, len(r.pending) > 0
+		for _, g := range r.going {
+			select {
+			case <-g.done:
+				done++
+			default:
+			}
+		}
+		r.mu.Unlock()
+		if all == 0 || done > 0 || said || r.ctx.Err() != nil || time.Now().After(end) {
+			return all > done
+		}
+	}
+}
+
+// do runs the tool itself.
+func (r *Run) do(t *Tool, a map[string]any, what string) string {
+	name := t.Name
 	out, err := t.fn(r, a)
 	st := Step{Tool: name, What: what, OK: err == nil}
 	var no blocked
@@ -166,8 +255,6 @@ func (r *Run) exec(name string, raw json.RawMessage) string {
 	if r.did = append(r.did, "- "+clip(map[bool]string{true: "", false: "(not done) "}[err == nil]+what, 200)); len(r.did) > 12 {
 		r.did = r.did[1:]
 	}
-	late := r.pending
-	r.pending = nil
 	r.mu.Unlock()
 	if err != nil {
 		out = strings.TrimSpace(out + "\nError: " + err.Error())
@@ -183,6 +270,19 @@ func (r *Run) exec(name string, raw json.RawMessage) string {
 	if err == nil && looksUp[name] {
 		r.keep(what, out)
 	}
+	return out
+}
+
+// heard adds to a tool's answer what happened meanwhile: other things that finished, and what the user wrote.
+func (r *Run) heard(out string) string {
+	out += r.finished()
+	r.mu.Lock()
+	late := r.pending
+	r.pending = nil
+	r.mu.Unlock()
+	S.Lock()
+	code := userCode(r.Bot)
+	S.Unlock()
 	if len(late) > 0 {
 		out += "\n\n[" + code + " The user just said: " + strings.Join(late, "\n") + "\nIf it asks something, answer that now. If it adds to the job or changes it, just go on with it in mind. Either way finish the job and put its result in the chat.]"
 	}
@@ -933,6 +1033,15 @@ func (r *Run) tWait(a map[string]any) (string, error) {
 	secs, _ := strconv.Atoi(argStr(a, "seconds"))
 	if secs <= 0 || secs > 240 {
 		secs = 240
+	}
+	r.mu.Lock()
+	busy := len(r.going) > 0
+	r.mu.Unlock()
+	if busy { // it left something running to answer the user
+		if r.back(time.Duration(secs) * time.Second) {
+			return "Not everything is finished yet, wait again.", nil
+		}
+		return "It's finished.", nil
 	}
 	check := strings.TrimSpace(argStr(a, "check"))
 	S.Lock()
