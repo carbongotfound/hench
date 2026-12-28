@@ -385,7 +385,7 @@ func (r *Run) permitAt(title, detail, say, rule string, w worry, ok string, edit
 		return b != nil && !asked && (w.kind == "" || w.kind == "send" && (level(b) > 0 || allowRule(rule)) || w.kind != "buy" && !w.hard && level(b) > 1)
 	}
 	yes := free()
-	alone := yes && level(b) == 2 && (w.kind == "delete" || w.kind == "danger")
+	alone := yes && level(b) == 2 && (w.kind == "delete" || w.kind == "danger") || !yes && !asked && level(b) == 1 && w.why == answersIt // for that one Relaxed only asks when the check says no
 	S.Unlock()
 	if alone && !r.allowed(ok, w.kind) {
 		err := r.check(title, detail, w, facts)
@@ -399,7 +399,7 @@ func (r *Run) permitAt(title, detail, say, rule string, w worry, ok string, edit
 		if r.ctx.Err() != nil {
 			return "", r.ctx.Err()
 		}
-		if errors.As(err, &no) && !often {
+		if errors.As(err, &no) && !often && yes {
 			return "", err
 		}
 		if yes, w.hard = false, true; no.why != "" { // hard: this card needs a person
@@ -862,9 +862,9 @@ func (r *Run) tRun(a map[string]any) (string, error) {
 	}
 	inside, on := "", argStr(a, "on")
 	S.Lock()
-	alone := level(S.bot(r.Bot)) == 2
+	much := level(S.bot(r.Bot))
 	S.Unlock()
-	if alone && does != "" { // a script that's only read or searched doesn't run
+	if much == 2 && does != "" { // a script that's only read or searched doesn't run
 		var hides worry
 		if inside, hides = r.insides(on, does, dir); w.kind == "" {
 			w = hides
@@ -878,7 +878,7 @@ func (r *Run) tRun(a map[string]any) (string, error) {
 		if screen == "" {
 			screen = "What it shows can't be seen from here."
 		}
-		if inside += "\nWhat's on the screen of the program it answers:\n" + screen; alone {
+		if inside += "\nWhat's on the screen of the program it answers:\n" + screen; much > 0 {
 			more, _ := r.insides(on, screen, where)
 			inside += more
 		}

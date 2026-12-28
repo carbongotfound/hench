@@ -226,21 +226,40 @@ func TestAnswersAnotherAgent(t *testing.T) {
 		t.Error("asked about something harmless", asked[2:])
 	}
 
-	// with less freedom it's a card, and it shows the question
-	S.Cfg.Free = false
+	cards := func() (n int, c *Card) {
+		S.Lock()
+		defer S.Unlock()
+		for _, m := range S.log(b.ID).msgs {
+			if m.Card != nil {
+				n, c = n+1, m.Card
+			}
+		}
+		return
+	}
+
+	// Relaxed doesn't ask either, only when the check sees harm
+	S.Cfg.Free, b.Access = false, "auto"
 	defer func(d time.Duration) { cardFor = d }(cardFor)
 	cardFor, answer = 100*time.Millisecond, "ALLOW"
 	asks("Bash command: ./g.sh d")
 	run(tm + "send-keys -t game 1 Enter")
-	S.Lock()
-	defer S.Unlock()
-	var c *Card
-	for _, m := range S.log(b.ID).msgs {
-		if m.Card != nil {
-			c = m.Card
-		}
+	shows("it got 1")
+	if n, _ := cards(); n != 0 || len(asked) != 3 || !strings.Contains(asked[2], "WHATITDOES") {
+		t.Fatal(n, len(asked))
 	}
-	if c == nil || c.Title != "Let it answer this?" || !strings.Contains(c.Say, "./g.sh d") {
+	answer = "BLOCK That deletes your projects."
+	asks("Bash command: rm -r ~/Projects")
+	run(tm + "send-keys -t game 1 Enter")
+	if n, c := cards(); n != 1 || !strings.Contains(c.Warn, "deletes your projects") || !strings.Contains(c.Say, "~/Projects") || strings.Contains(shows("Yes"), "it got") {
+		t.Fatalf("%d %+v", n, c)
+	}
+
+	// Careful always gets a card, and it shows the question
+	b.Access, answer = "careful", "ALLOW"
+	asks("Bash command: ./g.sh d")
+	run(tm + "send-keys -t game 1 Enter")
+	_, c := cards()
+	if len(asked) != 4 || c.Title != "Let it answer this?" || !strings.Contains(c.Say, "./g.sh d") {
 		t.Fatalf("%+v", c)
 	}
 }
