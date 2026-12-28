@@ -180,8 +180,11 @@ func (r *Run) exec(name string, raw json.RawMessage) string {
 	code := userCode(r.Bot)
 	S.Unlock()
 	out = strings.ReplaceAll(out, code, "") // nothing a tool finds can pass for the user
+	if err == nil && looksUp[name] {
+		r.keep(what, out)
+	}
 	if len(late) > 0 {
-		out += "\n\n[" + code + " The user just said: " + strings.Join(late, "\n") + "\nAnswer that first, now, with what they asked for. Then carry on with the job.]"
+		out += "\n\n[" + code + " The user just said: " + strings.Join(late, "\n") + "\nIf it asks something, answer that now. If it adds to the job or changes it, just go on with it in mind. Either way finish the job and put its result in the chat.]"
 	}
 	return out
 }
@@ -193,6 +196,9 @@ func userCode(bot string) string {
 	h := sha256.Sum256([]byte("said " + S.Cfg.Token + bot))
 	return "u-" + hex.EncodeToString(h[:5])
 }
+
+// looksUp are the tools whose results are worth having at hand for the next message.
+var looksUp = map[string]bool{"run": true, "read": true, "find": true, "web": true, "app": true, "screen": true, "bot": true}
 
 // cap keeps a result short and parks the full text in a file the bot can read on demand.
 func (r *Run) cap(s string) string {

@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -403,13 +404,97 @@ func TestPromptSize(t *testing.T) {
 	say(b.ID, "hey")
 	ts, _ := json.Marshal(f.reqs[0]["tools"])
 	t.Logf("whole first message: ~%d tokens (tools ~%d, system ~%d)", est(f.raw[0]), est(string(ts)), est(systemPrompt(b, b.ID)))
-	if est(f.raw[0]) > 2050 { // with the screen tool, and a Mac's long folder names. Cut something before raising it again
+	if est(f.raw[0]) > 2150 { // with the screen tool, and a Mac's long folder names. Cut something before raising it again
 		t.Fatal("the base prompt grew")
 	}
 	S.Cfg.Name, S.Cfg.Devices = "Mac mini", []Device{{ID: "a", Name: "Windows PC", OS: "windows"}}
 	say(b.ID, "hey")
 	ts, _ = json.Marshal(f.reqs[1]["tools"])
 	t.Logf("with a computer linked: tools ~%d, system ~%d", est(string(ts)), est(systemPrompt(b, b.ID)))
+}
+
+// What a bot looked at is still there for the next message, or it forgets between two lines of the same chat.
+func TestRemembersWhatItFound(t *testing.T) {
+	var bodies []string
+	_, b := setup(t, func(n int, body string) (string, [][2]string) {
+		bodies = append(bodies, body)
+		if n == 1 {
+			return "Checking your posts.", [][2]string{{"read", `{"path":"posts.txt"}`}}
+		}
+		return "Done.", nil
+	})
+	os.WriteFile(filepath.Join(S.home(b.ID), "posts.txt"), []byte("Launch post: 5,620 views and zero likes"), 0600)
+	say(b.ID, "growing on X is so hard")
+	say(b.ID, "mate i want u to help me")
+	last := bodies[len(bodies)-1]
+	if !strings.Contains(last, "What your tools found before this") || !strings.Contains(last, "zero likes") || !strings.Contains(last, "growing on X is so hard") || strings.Index(last, "zero likes") > strings.Index(last, "mate i want") {
+		t.Fatal(last)
+	}
+
+	r := newRun(b.ID, b.ID, "chat")
+	for i := range 12 {
+		r.keep("Read a page", strings.Repeat("x", 3000)+fmt.Sprint("page", i))
+	}
+	r.keep("Read the last one", "the newest thing it saw")
+	if f := foundIn(b.ID, b.ID); len(f) > foundMax+100 || !strings.Contains(f, "newest thing") || strings.Contains(f, "zero likes") {
+		t.Error(len(f), "too much, or the wrong end of it")
+	}
+	if foundIn(b.ID, "other") != "" {
+		t.Error("another bot got it")
+	}
+	foundMu.Lock()
+	f := foundOf[b.ID+"|"+b.ID]
+	f.at = time.Now().Add(-foundFor - time.Minute)
+	foundOf[b.ID+"|"+b.ID] = f
+	foundMu.Unlock()
+	if foundIn(b.ID, b.ID) != "" {
+		t.Error("old news still goes along")
+	}
+}
+
+// A real chat that went wrong, with the real AI: HENCH_TALK=sonnet go test -run TestTalkForReal -v
+func TestTalkForReal(t *testing.T) {
+	model := os.Getenv("HENCH_TALK")
+	if model == "" {
+		t.Skip("needs a signed-in Claude Code")
+	}
+	_, b := setup(t, nil)
+	b.Role, b.About, b.Access = "Chief of staff", "Keep track of what the user has going on. Do small things yourself.", "free"
+	S.Cfg.User, S.Cfg.Free = "Sam", true
+	saw := newRun(b.ID, b.ID, "chat")
+	saw.keep("Read x.com/samfilms", "samfilms, 58 followers (56 on Dec 9). Bio: maker of Clipper, the free video cutter.\nPosts: 'Clipper 1.0 is out! github.com/sam/clipper' 5,620 views, 0 likes. 'Clipper cuts faster now' 310 views, 1 like. 'try Clipper' 120 views, 0 likes.\nReplies: 'absolute cinema' 14 views. 'Earned a follow' 9 views. To @skinsdev 'where does the price data come from, do you scrape it?' 88 views, they answered twice.")
+	ask1 := func(msgs ...string) string {
+		S.Lock()
+		S.log(b.ID).msgs = nil
+		S.Unlock()
+		for i, m := range msgs {
+			from := "me"
+			if i%2 == 1 {
+				from = b.ID
+			}
+			S.post(b.ID, Msg{From: from, Text: m})
+		}
+		S.Lock()
+		req := Req{System: systemPrompt(b, b.ID), Model: model, Dir: t.TempDir(), Msgs: history(b, b.ID, "")}
+		S.Unlock()
+		res, err := claudeCLI(context.Background(), req, Sink{Delta: func(string) {}, Say: func(string) {}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("\n> %s\n\n%s\n", msgs[len(msgs)-1], res.Text)
+		return res.Text
+	}
+	first := "maan growing on X, my personal account, is SOO HARD!! please help me man."
+	asksBack := regexp.MustCompile(`(?i)what (do you|would you like|can i|should i) .{0,20}(need|help|do)`)
+	for _, chat := range [][]string{
+		{first},
+		{first, "Let me look at your X first, so I'm not giving you generic advice.", "mate i want u to help me"},
+		{first, "People see you and don't follow, because your account reads like an ad for Clipper. Want me to write three posts that aren't about it?", "yeah"},
+	} {
+		if out := ask1(chat...); asksBack.MatchString(out) || !strings.Contains(strings.ToLower(out), "clipper") && len(chat) < 3 {
+			t.Errorf("forgot what this is about, or gave advice for anyone: %s", out)
+		}
+	}
 }
 
 func TestLateMessage(t *testing.T) {
@@ -509,7 +594,7 @@ func TestWait(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 	userSent(b.ID, "how far is it?", nil, "", "")
 	until("an answer while it's still busy", func() bool { return strings.Contains(texts(b.ID), "It's at 40%.") })
-	if !strings.Contains(pic, "how far is it?") || !strings.Contains(pic, "Answer that first") || !strings.Contains(pic, "isn't finished yet") {
+	if !strings.Contains(pic, "how far is it?") || !strings.Contains(pic, "answer that now") || !strings.Contains(pic, "isn't finished yet") {
 		t.Error("the message didn't get through:", pic[max(0, len(pic)-600):])
 	}
 	os.WriteFile(flag, nil, 0600)

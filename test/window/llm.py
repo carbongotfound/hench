@@ -5,6 +5,7 @@ PAGE='<!doctype html><title>Desk setup</title><style>body{font:16px system-ui;ma
 def plan(body):
     ms=body['messages']; ms=[m for m in ms if 'The picture the screen tool took' not in str(m.get('content'))]; last=[m for m in ms if m['role']=='user'][-1]['content']
     if isinstance(last,list): last=' '.join(p.get('text','') for p in last)
+    last=re.sub(r'\[What your tools found before this.*?\[End of that\]\s*','',last,flags=re.S)
     done=0
     for m in reversed(ms):
         if m['role']=='user': break

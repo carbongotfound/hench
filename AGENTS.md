@@ -41,6 +41,7 @@ When you report back: short and blunt, say plainly what wasn't tested, and show 
 - A bot stays with a slow job and says when it's finished, without being asked (`wait` in `tools.go`). A message sent meanwhile gets its answer right away.
 - Every bot learns by itself and knows its own things. Quietly: nothing under a message says so, it shows under Knows.
 - A memory from another AI comes in per bot (Knows, Bring) or for all of them (Settings, Bot): the user sends that AI a message and brings back the answer or its file (`bringMemory` in `learn.go` and `ui/forms.js`). Grok Bot has no export, so there's nothing to connect to. Lines under RULES go into the bot's instructions, since facts are only looked up when they fit.
+- A bot helps like someone who knows the user: it looks at their real situation, says what's wrong and what shows it, and does the next step itself. No lists of tips, no homework, and no asking for what the chat already says. What its tools found goes along with the next messages for three hours (`foundOf` in `brain.go`), or it forgets between two lines. A message sent while it works adds to the job and never replaces it. `HENCH_TALK=sonnet go test -run TestTalkForReal -v` replays a chat that went wrong, with the real AI.
 - The status line says what the bot is doing in its own words ("Checking pc specs"), never the command.
 - Pinning makes a big square. No bot is pinned or starred by default.
 - The vault is a list of logins, not a list of env vars.
@@ -100,6 +101,7 @@ To release: bump `version` in `main.go`, run `win/version` (see the top of its `
 ## Not tested, or known to be missing
 
 - Signing in to Google, GitHub, Notion and the others against the real services. Only against a pretend one.
+- How bots talk with a real model since `foundOf` came in (`TestTalkForReal`).
 - Learning with a real model. A look back that fails is skipped, not tried again.
 - Watching a bot ran on GitHub's Mac (TextEdit) and Windows (Notepad), never yet over a real link between two computers. Open menus are windows of their own and don't show in it.
 - The safety check got all 11 cases right with the real Haiku on a Mac mini (`TestCheckForReal`, 27 December 2026, about 2 seconds each), but only those 11, once. The prompt changed after that and 6 cases about answering another agent came in: run it again. Below Full, only the command is read, not a script it starts.
