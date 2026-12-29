@@ -279,7 +279,7 @@ func roots(_ a: NSRunningApplication, menus: Bool) -> [AXUIElement] {
     // Browsers hide what's in a page until they're asked like this, and then need a moment
     if let id = a.bundleIdentifier?.lowercased(), ["chrom", "edgemac", "brave", "thebrowser", "vivaldi", "opera", "comet", "firefox", "mozilla", "zen", "librewolf"].contains(where: id.contains) {
         let last = nudged[a.processIdentifier]
-        if last == nil || Date().timeIntervalSince(last!) > 30 {  // Chrome starts over with its two seconds of waiting each time it's asked
+        if last == nil || Date().timeIntervalSince(last!) > 5 {  // Chrome waits two seconds and starts over each time it's asked, and misses it while it's still starting
             nudged[a.processIdentifier] = Date()
             AXUIElementSetAttributeValue(t, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
             if last == nil { nap(2.3) }

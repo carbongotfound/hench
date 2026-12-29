@@ -24,7 +24,7 @@ for k in eyes hands; do
   echo "=== $k"; post screens "{\"id\":\"\",\"do\":\"allow\",\"text\":\"$k\"}"; sleep 5; pic popup-$k
   ok "pgrep -x universalAccessAuthWarn >/dev/null" "$k: macOS's popup is there"
   ok "! pgrep -x 'System Settings' >/dev/null" "$k: and the settings aren't"
-  $t/click ${CX:-0.5} ${CY:-0.82}; sleep 9; pic after-$k
+  $t/click ${CX:-0.5} ${CY:-0.82}; for i in $(seq 30); do pgrep -x 'System Settings' >/dev/null && break; sleep 1; done; sleep 4; pic after-$k
   pgrep -x 'System Settings' >/dev/null && echo "the button opened the settings" || echo "the click missed the button"
   osascript -e 'quit app "System Settings"' 2>/dev/null; pkill -x 'System Settings'; pkill -f "HenchScreen --guide"; killall universalAccessAuthWarn 2>/dev/null; sleep 3
 done
