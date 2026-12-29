@@ -64,3 +64,14 @@ jobs:
       - run: go test -timeout 9m -run TestRealScreen -v .
         env: { HENCH_REAL: "1" }
       - run: ./test/windows.ps1
+  look:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod, cache: false }
+      - run: x=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1); [ -z "$x" ] || sudo xcode-select -s "$x"; swiftc -O -target arm64-apple-macos13 mac/window.swift -o /tmp/HenchWindow; go build -o /tmp/hench .
+      - run: sh try/click.sh /tmp/HenchWindow
+      - if: always()
+        run: python3 -m venv /tmp/v && /tmp/v/bin/pip -q install playwright && /tmp/v/bin/playwright install webkit >/dev/null && cd test/window && BROWSER=webkit /tmp/v/bin/python switch.py | tee /tmp/s.txt && grep -q "FAILED. \[\]" /tmp/s.txt

@@ -3,6 +3,15 @@
 import Cocoa
 import WebKit
 
+/// With another app in front, macOS keeps the first click for itself. On the lineup it counts, so one click is always enough. Not below it, where a button may send or allow something.
+final class Page: WKWebView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        guard let event else { return false }
+        let p = convert(event.locationInWindow, from: nil)
+        return (isFlipped ? p.y : bounds.height - p.y) < 172 // .rail in app.css
+    }
+}
+
 final class Window: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandler, WKUIDelegate, WKNavigationDelegate, WKDownloadDelegate {
     let url: URL
     var window: NSWindow!
@@ -16,7 +25,7 @@ final class Window: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptM
         config.userContentController.addUserScript(WKUserScript(source: "window.henchMac = true; window.henchWin = d => webkit.messageHandlers.hench.postMessage(d)", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         config.mediaTypesRequiringUserActionForPlayback = []
         config.preferences.isElementFullscreenEnabled = true // the full screen button on a video
-        web = WKWebView(frame: .zero, configuration: config)
+        web = Page(frame: .zero, configuration: config)
         web.uiDelegate = self
         web.navigationDelegate = self
         web.setValue(false, forKey: "drawsBackground")

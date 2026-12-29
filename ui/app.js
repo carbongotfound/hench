@@ -77,10 +77,17 @@ const order = () => {
 }
 export const title = b => [b.name, sub(b)].filter(Boolean).join(' · ')
 let drawnHere = ''
+// A bot at work redraws the lineup all the time. Between press and release that would take the button away from under the mouse, and the click with it.
+let press = false, missed = false
+rail.addEventListener('pointerdown', e => { press = e.button === 0 })
+const lift = () => setTimeout(() => { press = false; if (missed) { missed = false; drawRail() } }) // after the click
+for (const e of ['pointerup', 'dragend', 'blur']) addEventListener(e, lift)
+addEventListener('pointercancel', () => dragged || lift()) // a drag starts with one
 export function drawRail() {
+  if (press) { missed = true; return }
   const at = rail.querySelector('.bots')?.scrollLeft || 0, list = order(), hid = st.bots.filter(b => b.hidden)
   const tile = b => $('button', { cls: 'tile' + (b.id === st.cur ? ' on' : '') + (b.pinned ? ' big' : ''), 'data-id': b.id, 'aria-label': b.name + (b.unread ? `, ${b.unread} new` : ''), 'aria-current': b.id === st.cur && 'true',
-    onclick: () => { hideCard(); show(b.id) }, ondblclick: () => rename(b), oncontextmenu: e => { e.preventDefault(); hideCard(); botMenu(b, e.clientX, e.clientY) },
+    onclick: () => { hideCard(); show(b.id) }, oncontextmenu: e => { e.preventDefault(); hideCard(); botMenu(b, e.clientX, e.clientY) },
     onmouseenter: e => hoverCard(b, e.currentTarget), onmouseleave: hideCard,
     draggable: 'true', ondragstart: e => { hideCard(); dragged = b.id; e.dataTransfer.setData('text/plain', b.name); e.dataTransfer.effectAllowed = 'move' }, ondragend: () => { dragged = ''; mark() }, ondragover: e => mark(e, b), ondrop: go(e => { e.preventDefault(); const id = dragged, after = below(e); mark(); return id && id !== b.id && moveBot(id, b.id, after) }) },
     face(b, mood(b)), $('b', {}, b.name), b.unread > 0 && $('span', { cls: 'dot' }, b.unread > 9 ? '9+' : b.unread))
@@ -242,30 +249,43 @@ const settle = new ResizeObserver(() => stick && toEnd())
 settle.observe(log)
 settle.observe(scroll) // the message box growing pushes it up
 
+// Switching shows right away, with the chat as it was last time. What the main computer has comes after, it can be far away.
+const kept = {}
+let came = null // what arrives while a chat is still on its way
 export async function show(id, around, stay) {
-  const b = bot(id)
+  const b = bot(id), same = st.cur === id
   if (b && !stay && trail[spot] !== id) { trail = [...trail.slice(0, spot + 1), id].slice(-50); spot = trail.length - 1 }
   if (drafts[st.cur]) drafts[st.cur].quote = st.quote
+  if (!same && !came) kept[st.cur] = st.msgs.slice(-60)
   st.cur = b ? id : ''
   st.page = ''
   st.live = {}
   st.quote = drafts[st.cur]?.quote || null
   localStorage.last = st.cur
-  if (!b) { st.msgs = []; drawRail(); drawPill(); log.replaceChildren(); comp.replaceChildren(); page.remove(); return }
+  if (!b) { came = null; st.msgs = []; drawRail(); drawPill(); log.replaceChildren(); comp.replaceChildren(); page.remove(); return }
   paint(b)
-  const r = await api('chat/' + id + (around ? '?around=' + around : ''))
-  if (st.cur !== id) return
-  st.msgs = r.msgs || []
-  st.more = r.more
-  tellView()
+  const mine = came = [], old = !around && kept[id]
   b.unread = 0
   stick = !around
-  drawRail(); drawPill(); drawLog(); drawComp(); drawPage()
+  if (!same) {
+    st.msgs = old || []; st.more = false
+    if (old) drawLog()
+    else { log.replaceChildren(); drawBusy() }
+  }
+  drawRail(); drawPill(); drawComp(); drawPage()
+  if (!around) { toEnd(); comp.querySelector('textarea')?.focus() }
+  tellView()
+  const r = await api('chat/' + id + (around ? '?around=' + around : ''))
+  if (came !== mine) return // another click since
+  came = null
+  st.more = r.more
+  if (same || !old || JSON.stringify(st.msgs) !== JSON.stringify(r.msgs || [])) { st.msgs = r.msgs || []; drawLog() }
+  for (const msg of mine) on.msg({ chat: id, msg })
   if (around) {
     const m = log.querySelector(`[data-id="${around}"]`)
     m?.scrollIntoView({ block: 'center' })
     m?.classList.add('found')
-  } else { toEnd(); comp.querySelector('textarea')?.focus() }
+  } else if (stick) toEnd()
 }
 async function older() {
   st.loading = true
@@ -771,6 +791,7 @@ const on = {
     if (msg.err) (st.failed ||= {})[msg.from] = 1
     drawRail()
     if (chat !== st.cur) return
+    came?.push(msg)
     const live = st.live[msg.id]
     delete st.live[msg.id]
     live?.el?.remove()
@@ -812,7 +833,7 @@ const on = {
   update: async () => { await load(); await freshHere() },
   sound: ({ what }) => { if (!localStorage[what === 'ask' ? 'noAskSound' : 'noDoneSound']) play(what) },
   read({ chat }) { const b = bot(chat); if (b) b.unread = 0; drawRail() },
-  reset({ chat }) { if (chat === st.cur) show(chat) },
+  reset({ chat }) { delete kept[chat]; if (chat === st.cur) show(chat) },
   goto({ chat }) { if (chat && bot(chat)) show(chat) },
   bots: refresh, facts: refresh, routines: refresh, config: refresh,
 }
