@@ -420,6 +420,10 @@ func (r *Run) sink() Sink {
 		Delta: func(t string) {
 			r.mu.Lock()
 			if r.stream == "" {
+				if strings.TrimSpace(t) == "" { // no message yet: the window would trade its three dots for an empty one
+					r.mu.Unlock()
+					return
+				}
 				r.stream = newID()
 			}
 			id := r.stream
@@ -586,14 +590,14 @@ func systemPrompt(b *Bot, chat string) string {
 		for _, d := range S.Cfg.Devices {
 			ds = append(ds, d.Name+" ("+system(d.OS)+")")
 		}
-		fmt.Fprintf(&s, "You live and work on %s. Also linked: %s. Pass on=name to work on one of those, only when the job is about that computer, its files or its programs. \"Here\" or \"my computer\" means the one a message was sent from.\n", S.Cfg.Name, strings.Join(ds, ", "))
+		fmt.Fprintf(&s, "You live and work on %s. Also linked: %s. Pass on=name to work on one of those, only when the job is about that computer, its files or its programs. \"Here\" or \"my computer\" means the one a message was sent from. When they ask what's on their computers and don't say which one, look on all of them and say what is where.\n", S.Cfg.Name, strings.Join(ds, ", "))
 	}
 	if b.About != "" {
 		s.WriteString(b.About + "\n")
 	}
 	s.WriteString(`Talk like a sharp coworker who knows them: short plain sentences, not a report. If a job needs tools, first send one short line on what you're about to do ("Checking the price now."), then work, then give the answer. Never claim something you didn't do or check.
 A short or vague message: take what they most likely mean from the chat and your memory. Never ask for what the chat already says.
-When they want help, look at their real situation first. Say what's actually wrong and what shows it, then do the next step for them: find it, draft it, make it. No generic tips, no homework.
+When they want help, look at their real situation first. What's on a computer you look up, memory of it can be old. Say what's actually wrong and what shows it, then do the next step for them: find it, draft it, make it. No generic tips, no homework.
 A job is done when its result is in the chat, not when you tidied up. For anything slow use wait and stay with it, then say it's finished. Never end on what you're about to do.
 Every tool takes doing: 2 to 4 words the user watches, like "Checking pc specs". Name the goal, never the command.
 Lead with the answer. ` + "`code`" + ` is for commands, file names and text to copy. Link a source on the words it backs up, no list at the end. No emoji.

@@ -39,6 +39,12 @@ try:
     try: g.wait_for_selector("text=It's the one about keyboards.",timeout=1500); ok(g.locator('.busy').count()==1,'a question is answered while the job goes on')
     except Exception: ok(False,'a question is answered while the job goes on')
     g.wait_for_timeout(400); g.screenshot(path=O+'/aside.png'); g.wait_for_function(idle,timeout=20000); ok(g.locator('text=Want me to bin').count()==n+1 and g.locator("text=It's the one about keyboards.").count()==1,'the job ends with its result, and the answer comes once')
+    # an AI that sends a blank line and then thinks: still the three dots, no empty message with the bot cut off next to it
+    g.set_viewport_size({'width':1100,'height':700}); g.fill('.comp textarea','think it over'); g.press('.comp textarea','Enter'); g.wait_for_timeout(1700)
+    g.fill('.comp textarea','one\n\nthree'); g.wait_for_timeout(300); g.screenshot(path=O+'/blank.png')
+    ok(g.locator('.busy .dots').count()==1 and not g.evaluate("[...document.querySelectorAll('.msg')].some(e=>!e.offsetHeight)"),'a blank line is no message yet'); g.wait_for_selector('text=Keep the small one'); g.wait_for_function(idle); g.wait_for_timeout(300)
+    # every key in a message of more than one line used to slide the end of the chat behind the message box
+    g.focus('.comp textarea'); g.keyboard.type(' four'); g.wait_for_timeout(300); short=g.evaluate("(s=>s.scrollHeight-s.scrollTop-s.clientHeight)(document.querySelector('.scroll'))"); ok(short<2,f'typing more than one line keeps the end of the chat in sight ({short:.0f} short)'); g.fill('.comp textarea','')
     b.close()
 finally: app.terminate(); llm.terminate()
 print('FAILED:',bad)

@@ -68,6 +68,7 @@ def plan(body):
         if not done: return '',[('routine',{'op':'save','name':'Morning brief','do':'Say what is due today','when':'weekdays 08:00'}),('remember',{'fact':'Likes the brief at 8:00'})]
         return "Set. I'll post it here every weekday at 08:00.",[]
     if 'long list' in l and not done: return '',[('ask',{'q':'**The new thumbnail is live.** OK to post the rest?\n\n1. **Pinned comment:** `what should it play next`\n2. **Replies:**\n   - @sam: `appreciate it`\n   - @kim: `with what`\n3. **Short**, set for `Mon 28 Dec, 18:00`','options':['Yes, all of it','Just the replies']})]
+    if 'think it over' in l: return '\n\nThought about it. Keep the small one.',[] # a blank line, then nothing for a while
     if 'question' in l and not done: return '',[('ask',{'q':'Which size should I go for?','options':['60%','75%','Full size']})]
     if 'code' in l: return "Here:\n\n```python\nfor f in Path('.').glob('*.png'):\n    f.rename(f\"{f.stat().st_mtime:.0f}.png\")\n```\n\n1. Reads every PNG\n2. Renames it by date\n   - keeps the ending\n   - *never* deletes\n\nRun it with `python rename.py`.",[]
     if 'slow' in l: return ' '.join('word%d'%i for i in range(400)),[]
@@ -82,7 +83,7 @@ class H(BaseHTTPRequestHandler):
         def put(o): s.wfile.write(('data: '+json.dumps(o)+'\n\n').encode()); s.wfile.flush()
         try:
             time.sleep(.35)
-            for w in re.findall(r'\S+\s*|\s+',text): put({'choices':[{'delta':{'content':w}}]}); time.sleep(.015)
+            for w in re.findall(r'\S+\s*|\s+',text): put({'choices':[{'delta':{'content':w}}]}); time.sleep(.015 if w.strip() else 3)
             for i,(n,a) in enumerate(calls): put({'choices':[{'delta':{'tool_calls':[{'index':i,'id':'c%d%d'%(time.time()*1000,i),'function':{'name':n,'arguments':json.dumps(a)}}]}}]})
             put({'choices':[],'usage':{'prompt_tokens':len(raw)//4,'completion_tokens':len(text)//4+10,'prompt_tokens_details':{'cached_tokens':len(raw)//8}}}); s.wfile.write(b'data: [DONE]\n\n')
         except BrokenPipeError: pass

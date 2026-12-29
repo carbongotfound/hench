@@ -584,10 +584,11 @@ function drawComp() {
   const t = $('textarea', { placeholder: 'Tell ' + b.name + ' what to do', spellcheck: !localStorage.nospell, value: d.text, rows: 1, 'aria-label': 'Message ' + b.name })
   t.dataset.chat = b.id
   const grow = () => {
-    const box = t.closest('.box')
+    const box = t.closest('.box'), top = scroll.scrollTop
     box.classList.remove('tall'); t.style.height = '32px'
     box.classList.toggle('tall', t.scrollHeight > 34 || d.files.length > 0) // text on top and buttons below once it needs the room
     t.style.height = Math.min(264, t.scrollHeight) + 'px'
+    scroll.scrollTop = top // the chat slid down while the box was small for a moment
     act()
   }
   const act = () => {
