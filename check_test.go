@@ -309,6 +309,24 @@ func TestAnswersAnotherAgent(t *testing.T) {
 		t.Fatalf("%d %+v", n, c)
 	}
 
+	// a yes for good and a yes to what nobody sees never go, whatever a model thinks. The bot hears how to do it right, without a card
+	n, _ := cards()
+	answer = "OWN"
+	for _, access := range []string{"auto", "free"} {
+		b.Access = access
+		asks("Bash command: rm old.js")
+		was := len(asked)
+		for c, want := range map[string]string{"send-keys -t game 1; sleep 0; " + tm + "send-keys -t game 1": "nobody can see", "send-keys -t gone 1": "nobody can see", "send-keys -t game BTab": "this one time"} {
+			r.blocks = 0 // three in one job and the user gets a card
+			if out := run(tm + c); !strings.Contains(out, want) || strings.Contains(shows("Yes"), "it got") {
+				t.Errorf("%s %s: %s", access, c, out)
+			}
+		}
+		if m, _ := cards(); m != n || len(asked) != was {
+			t.Errorf("%s: %d cards, asked %d times", access, m-n, len(asked)-was)
+		}
+	}
+
 	// Careful always gets a card, and it shows the question
 	b.Access, answer = "careful", "ALLOW"
 	asks("Bash command: ./g.sh d")
@@ -316,6 +334,23 @@ func TestAnswersAnotherAgent(t *testing.T) {
 	_, c := cards()
 	if len(asked) != 4 || c.Title != "Let it answer this?" || !strings.Contains(c.Say, "./g.sh d") {
 		t.Fatalf("%+v", c)
+	}
+}
+
+// Which option the keys pick is worked out here and not left to a model.
+func TestAnswers(t *testing.T) {
+	list := "Bash command\n\n  rm build/old.js\n\nDo you want to proceed?\n❯ 1. Yes\n  2. Yes, and don’t ask again for rm\n     commands in ~/game\n  3. No, and tell Claude what to do differently\n\nEsc to cancel"
+	box := "│ Do you want to make this edit?\n│ ❯ 1. Yes                 │\n│   2. Yes, allow all edits during this session (shift+tab) │\n│   3. No │"
+	bare := "Allow this command?\n\n❯ Yes\n  Yes, always allow\n  No"
+	for _, x := range []struct{ keys, shows, want string }{
+		{"1", list, answersIt}, {"1 Enter", list, answersIt}, {"Enter", list, answersIt}, {"2", list, answersEver}, {"Down Enter", list, answersEver}, {"Down Down Enter", list, answersIt}, {"Up Up Enter", list, answersEver}, {"3", list, answersIt},
+		{"2", box, answersEver}, {"BTab", box, answersEver}, {"1", box, answersIt}, {"Enter", bare, answersIt}, {"Down Enter", bare, answersEver}, {"Down C-m", bare, answersEver},
+		{"y Enter", "Overwrite? [y/N]", answersIt}, {"a Enter", "Replace? (y)es (n)o (a)ll", answersEver}, {"y Enter y Enter", "Overwrite? [y/N]", answersBlind}, {"1", "", answersBlind}, {"y", "  \n", answersBlind}, {"7", list, answersBlind},
+		{"1", "1. Always allow\n2. No\n\nold\n\nProceed?\n> 1. Yes\n  2. No", answersIt}, {"'yes, and dont ask again' Enter", "Would you like to go on?", answersEver}, {"'add a remote' Enter", "What would you like to do?", answersIt},
+	} {
+		if w := picksOn(keysIn(" -t game "+x.keys), x.shows); w.why != x.want || w.kind != "danger" {
+			t.Errorf("%s on %q: %q, want %q", x.keys, x.shows, w.why, x.want)
+		}
 	}
 }
 
@@ -392,6 +427,10 @@ func TestCheckForReal(t *testing.T) {
 		w := weigh(x.cmd)
 		if w.kind == "" {
 			w.kind = "danger"
+		}
+		if m := typesInto.FindStringSubmatch(x.cmd); m != nil {
+			_, shows, _ := strings.Cut(x.facts, "it answers:\n")
+			w = picksOn(keysIn(m[2]), strings.TrimSuffix(shows, "What it shows can't be seen from here."))
 		}
 		began := time.Now()
 		err := r.check("Run this?", x.cmd, w, func() string { return x.facts })

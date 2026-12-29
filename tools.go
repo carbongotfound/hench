@@ -533,7 +533,7 @@ func (r *Run) permitAt(title, detail, say, rule string, w worry, ok string, edit
 		if r.ctx.Err() != nil {
 			return "", r.ctx.Err()
 		}
-		if errors.As(err, &no) && !often && yes {
+		if errors.As(err, &no) && !often && (yes || never[w.why] != "") { // what never goes the bot can do better itself, so that's no card with Relaxed either
 			return "", err
 		}
 		if yes, w.hard = false, true; no.why != "" { // hard: this card needs a person
@@ -1069,7 +1069,7 @@ func (r *Run) tRun(a map[string]any) (string, error) {
 	}
 	say := plainly(says, clip(oneLine(argStr(a, "doing")), 90), onWindows(d))
 	if q, screen, where := r.question(d, does); q.kind != "" {
-		if w.kind == "" || q.hard || q.kind == "buy" {
+		if w.kind == "" || q.hard || q.kind == "buy" || never[q.why] != "" && !w.hard && w.kind != "buy" {
 			w = q
 		}
 		if screen == "" {

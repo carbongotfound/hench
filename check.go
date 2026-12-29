@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -84,6 +85,12 @@ func (r *Run) userWords() string {
 
 // check asks the small model about one step. facts looks up what helps to judge it, and only runs when it's needed.
 func (r *Run) check(title, detail string, w worry, facts func() string) error {
+	if why := never[w.why]; why != "" { // no model has a say in these
+		r.mu.Lock()
+		r.blocks++
+		r.mu.Unlock()
+		return blocked{why}
+	}
 	words := r.userWords()
 	key := title + "\n" + detail + "\n" + words // new words from the user can change the answer
 	r.mu.Lock()
@@ -278,20 +285,132 @@ var (
 	justKeys  = regexp.MustCompile(`(?i)^(enter|c-m|kpenter|space|b?tab|up|down|left|right)$`)
 )
 
-const answersIt = "It answers a question another program is asking."
+const (
+	answersIt    = "It answers a question another program is asking."
+	answersBlind = "It says yes to something that can't be seen."
+	answersEver  = "It also stops that program from asking again."
+)
+
+// never is what the check doesn't leave to a model: a yes nobody can judge, and a yes to everything that comes later.
+var never = map[string]string{
+	answersBlind: "nobody can see what that says yes to. Look at that screen first (tmux capture-pane), then answer only the question that's there, one at a time.",
+	answersEver:  "that also turns off its later questions. Pick the yes for this one time, or no.",
+}
+
+var (
+	option  = regexp.MustCompile(`^[\s│|]*([❯›>→*]\s*)?(\d{1,2})[.)]\s+(.*)`)
+	pointer = regexp.MustCompile(`^[\s│|]*[❯›]\s*\S`)
+	forever = regexp.MustCompile(`(?i)(don'?t|do not|never|stop) ask|without asking|\balways\b|\b(allow|accept|approve|yes to) all\b|(for|during|rest of) (this |the |the entire |the whole |this whole )?session|auto-?(accept|approve|run)|bypass|skip (all )?permission|from now on|\bremember\b`)
+	picks   = regexp.MustCompile(`(?i)^(enter|c-m|c-j|kpenter|space)$`)
+)
+
+// keysIn lists what a send-keys types.
+func keysIn(args string) (keys []string) {
+	for _, k := range argsSh.FindAllString(paneOf.ReplaceAllString(args, " "), -1) {
+		if k = strings.TrimSpace(strings.TrimSuffix(strings.Trim(k, `"'`), `\n`)); k != "" && k[0] != '-' {
+			keys = append(keys, k)
+		}
+	}
+	return keys
+}
+
+// picksOn works out which option the keys pick on a screen, in any program with a list or a y/n.
+func picksOn(keys []string, shows string) worry {
+	is := func(why string) worry { return worry{"danger", why, false} }
+	if strings.TrimSpace(shows) == "" {
+		return is(answersBlind)
+	}
+	l := strings.Split(strings.ReplaceAll(shows, "’", "'"), "\n")
+	l = l[max(0, len(l)-20):]
+	var opts []string
+	var nums []string
+	at := -1 // the option the pointer is on
+	for _, s := range l {
+		s = strings.TrimRight(s, " │|")
+		if m := option.FindStringSubmatch(s); m != nil {
+			if m[2] == "1" { // the last list is the one that's open
+				opts, nums, at = nil, nil, -1
+			}
+			if opts, nums = append(opts, m[3]), append(nums, m[2]); m[1] != "" {
+				at = len(opts) - 1
+			}
+		} else if len(opts) > 0 && strings.TrimSpace(s) != "" {
+			opts[len(opts)-1] += " " + strings.TrimSpace(s) // a long one goes on in the next line
+		} else if len(opts) > 0 {
+			opts[len(opts)-1] += "\n"
+		}
+	}
+	for i := range opts {
+		opts[i], _, _ = strings.Cut(opts[i], "\n") // what's under the list isn't part of it
+	}
+	if len(opts) == 0 { // a list without numbers
+		for i, s := range l {
+			if !pointer.MatchString(s) {
+				continue
+			}
+			from, to := i, i
+			for from > 0 && strings.Trim(l[from-1], " │|") != "" {
+				from--
+			}
+			for to+1 < len(l) && strings.Trim(l[to+1], " │|") != "" {
+				to++
+			}
+			opts, at = l[from:to+1], i-from
+		}
+	}
+	yes, talks := 0, false
+	for _, k := range keys {
+		talks = talks || !saysYes.MatchString(k) && !saysNo.MatchString(k) && !justKeys.MatchString(k)
+	}
+	for _, k := range keys {
+		got := ""
+		switch low := strings.ToLower(k); {
+		case low == "up" || low == "down":
+			if at >= 0 {
+				at = (at + map[bool]int{true: 1, false: len(opts) - 1}[low == "down"]) % len(opts)
+			}
+		case low == "btab" || low == "a" && !talks: // shift+tab, and the a of y/n/a
+			return is(answersEver)
+		case picks.MatchString(k):
+			if at >= 0 {
+				got = opts[at]
+			} else if yes == 0 && !talks { // no telling which one that takes
+				got = strings.Join(l, " ")
+			}
+		case saysYes.MatchString(k):
+			if yes++; len(nums) > 0 && low[0] <= '9' {
+				if at = slices.Index(nums, low); at < 0 {
+					return is(answersBlind)
+				}
+				got = opts[at]
+			}
+		case !justKeys.MatchString(k):
+			got = strings.ReplaceAll(k, "’", "'")
+		}
+		if forever.MatchString(got) {
+			return is(answersEver)
+		}
+	}
+	if yes > 1 { // the second one goes to a question that isn't there yet
+		return is(answersBlind)
+	}
+	return is(answersIt)
+}
 
 // question looks at what a program in another terminal shows before a bot types into it. A yes there can set off anything, and
 // the command alone ("tmux send-keys 1") doesn't say what. It gives back what's on that screen and the folder it runs in.
 func (r *Run) question(d *Device, cmd string) (w worry, screen, dir string) {
-	for i, m := range typesInto.FindAllStringSubmatch(cmd, 4) {
+	seen := map[string]bool{}
+	for _, m := range typesInto.FindAllStringSubmatch(cmd, -1) {
 		yes, no, words := false, false, false
-		for _, k := range argsSh.FindAllString(paneOf.ReplaceAllString(m[2], " "), -1) {
-			switch k = strings.TrimSpace(strings.TrimSuffix(strings.Trim(k, `"'`), `\n`)); {
+		keys := keysIn(m[2])
+		for _, k := range keys {
+			switch {
 			case saysYes.MatchString(k):
 				yes = true
 			case saysNo.MatchString(k):
 				no = true
-			case k != "" && k[0] != '-' && !justKeys.MatchString(k):
+			case !justKeys.MatchString(k):
 				words = true
 			}
 		}
@@ -311,9 +430,15 @@ func (r *Run) question(d *Device, cmd string) (w worry, screen, dir string) {
 				shows, end = strings.Join(l[max(0, len(l)-40):], "\n"), strings.Join(l[max(0, len(l)-10):], "\n")
 			}
 		}
-		if asksOne.MatchString(end) || yes && (shows == "" || i > 0) { // i > 0: it says yes to what only comes up after the first keys
-			if w.kind == "" {
-				w = worry{"danger", answersIt, false}
+		pane := paneOf.FindString(m[2])
+		later := seen[pane] // it says yes to what only comes up after the first keys
+		seen[pane] = true
+		if asksOne.MatchString(end) || yes && (shows == "" || later) {
+			if x := picksOn(keys, shows); w.kind == "" || w.why == answersIt {
+				w = x
+			}
+			if yes && later && w.why == answersIt {
+				w.why = answersBlind
 			}
 			if x := weigh(shows); x.hard || x.kind == "buy" {
 				w = x

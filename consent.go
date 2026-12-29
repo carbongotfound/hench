@@ -21,7 +21,7 @@ type worry struct {
 const couldHarm = "The app says this can change or remove things."
 
 // maybe is for what the words alone don't tell. Then the check looks at it first, with Relaxed too, and a card only comes when it sees harm.
-func (w worry) maybe() bool { return w.why == answersIt || w.why == couldHarm }
+func (w worry) maybe() bool { return w.why == answersIt || w.why == couldHarm || never[w.why] != "" }
 
 // level is how much a bot does before it asks: 0 careful, 1 sends by itself, 2 everything but buying and what's hard. Call with the lock held.
 func level(b *Bot) int {
