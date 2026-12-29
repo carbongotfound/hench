@@ -120,7 +120,7 @@ func TestLookingChangesNothing(t *testing.T) {
 	joins := []string{" | ", "; ", " && ", " || ", "\n", " & ", " ", " |\n"}
 	seed, _ := strconv.ParseInt(os.Getenv("HENCH_SEED"), 10, 64)
 	rnd, ran, end := rand.New(rand.NewSource(seed+7)), 0, time.Now().Add(8*time.Second+time.Duration(seed)*time.Second)
-	for n := 0; n < 400000 && time.Now().Before(end); n++ {
+	for n := 0; n < 400000 && (ran < 50 || time.Now().Before(end)); n++ { // a slow Mac takes longer, not fewer
 		cmd := bits[rnd.Intn(len(bits))]
 		for k := rnd.Intn(4); k > 0; k-- {
 			cmd += joins[rnd.Intn(len(joins))] + bits[rnd.Intn(len(bits))]
