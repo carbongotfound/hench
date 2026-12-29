@@ -250,8 +250,15 @@ settle.observe(log)
 settle.observe(scroll) // the message box growing pushes it up
 
 // Switching shows right away, with the chat as it was last time. What the main computer has comes after, it can be far away.
+// All chats are fetched ahead and kept up to date, so a click never waits for the line to it.
 const kept = {}
 let came = null // what arrives while a chat is still on its way
+async function ahead() {
+  for (const b of order()) if (b.id !== st.cur && !kept[b.id]) {
+    const r = await api('chat/' + b.id).catch(() => null)
+    if (r && b.id !== st.cur) kept[b.id] ||= r.msgs || []
+  }
+}
 export async function show(id, around, stay) {
   const b = bot(id), same = st.cur === id
   if (b && !stay && trail[spot] !== id) { trail = [...trail.slice(0, spot + 1), id].slice(-50); spot = trail.length - 1 }
@@ -790,7 +797,13 @@ const on = {
     ;(st.seen ||= {})[msg.id] = 1
     if (msg.err) (st.failed ||= {})[msg.from] = 1
     drawRail()
-    if (chat !== st.cur) return
+    if (chat !== st.cur) {
+      const ms = kept[chat], at = ms?.findIndex(m => m.id === msg.id)
+      if (msg.gone) at >= 0 && ms.splice(at, 1)
+      else if (at >= 0) ms[at] = msg
+      else if (ms?.push(msg) > 60) ms.shift()
+      return
+    }
     came?.push(msg)
     const live = st.live[msg.id]
     delete st.live[msg.id]
@@ -841,7 +854,7 @@ function listen() {
   const es = new EventSource('/api/events')
   es.onmessage = e => { const v = JSON.parse(e.data); on[v.type]?.(v) }
   es.onerror = () => { gone(true); if (es.readyState === 2) setTimeout(listen, 2500) } // a refused stream never tries again by itself
-  es.onopen = async () => { if (st.lost) { const v = st.version; gone(false); await load(); if (st.version !== v) return location.reload(); st.cur ? show(st.cur) : redraw(); freshHere() } } // missed updates: read everything again
+  es.onopen = async () => { if (st.lost) { const v = st.version; gone(false); await load(); if (st.version !== v) return location.reload(); for (const k in kept) delete kept[k]; st.cur ? show(st.cur) : redraw(); freshHere(); ahead() } } // missed updates: read everything again
 }
 
 const lostBar = $('div', { cls: 'lost', role: 'status' })
@@ -935,6 +948,7 @@ try {
   const want = location.hash.slice(1)
   history.replaceState(null, '', '/')
   await show([want, localStorage.last, order()[0]?.id].find(id => bot(id)) || '')
+  ahead()
   askHere()
   drawUpdate()
   setTimeout(() => document.querySelector('dialog[open]') || afterUpdate(st.version, !!arrive), arrive ? 0 : 900)

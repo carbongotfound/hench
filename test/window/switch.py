@@ -15,16 +15,17 @@ try:
     api('here',{'set':{'name':'MacBook Air','kind':'laptop'}}); api('provider',{'do':'save','provider':{'name':'Local','kind':'openai','url':'http://127.0.0.1:9922/v1','model':'m'}}); api('config',{'set':{'user':'Sam','setup':True}}); hire(g,range(5))
     ids=[x['id'] for x in g.evaluate("import('/lib.js').then(l=>l.api('state'))")['bots']]; names=g.locator('.tile b').all_inner_texts()
     for i,id in enumerate(ids): api('send',{'chat':id,'text':f'hello number {i}'})
-    g.wait_for_timeout(1500); g.reload(); g.wait_for_selector('.tile')
-    # the main computer is somewhere else: every chat takes 0.6 seconds to come
-    g.evaluate("()=>{const f=window.fetch; window.fetch=async(u,o)=>{if(/api\\/chat\\//.test(u.url||u))await new Promise(r=>setTimeout(r,600)); return f(u,o)}}")
+    g.wait_for_timeout(1500)
+    # the main computer is somewhere else: every chat takes 0.6 seconds to come, or never comes while window.dead is on
+    g.add_init_script("{const f=window.fetch; window.fetch=async(u,o)=>{if(/api\\/chat\\//.test(u.url||u))await new Promise(r=>window.dead?0:setTimeout(r,600)); return f(u,o)}}")
+    g.reload(); g.wait_for_selector('.tile'); g.wait_for_timeout(200)
     now="()=>[document.querySelector('.tile.on')?.dataset.id,document.querySelector('.pill h1')?.textContent,document.querySelector('.comp textarea')?.getAttribute('aria-label'),[...document.querySelectorAll('.msg.me .bub')].map(e=>e.textContent).join()]"
     at=lambda i: g.evaluate("id=>{const r=document.querySelector(`.tile[data-id='${id}']`).getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]}",ids[i])
     def right(i,full=False): s=g.evaluate(now); return s[:3]==[ids[i],names[i],'Message '+names[i]] and (s[3].startswith(f'hello number {i}') or not full and not s[3])
     renames=lambda: g.locator('dialog[open]').count()
     def press(i,hold=0): g.mouse.move(*at(i)); g.mouse.down(); hold and g.wait_for_timeout(hold); g.mouse.up()
     press(2); g.wait_for_timeout(60); ok(right(2),f'one click shows the other bot at once {g.evaluate(now)}'); g.wait_for_timeout(900); ok(right(2,True),'and its chat comes after')
-    press(1); g.wait_for_timeout(900); press(2); g.wait_for_timeout(60); ok(right(2,True),'a chat that was open before is there at once')
+    g.wait_for_timeout(2600); press(1); g.wait_for_timeout(900); press(2); g.wait_for_timeout(60); ok(right(2,True),'a chat that was open before is there at once')
     g.wait_for_timeout(800); hits=0
     for i in (0,3,1,4,2,0,1,3): press(i); g.wait_for_timeout(70); hits+=right(i)
     ok(hits==8,f'fast switching, {hits} of 8 at once'); g.wait_for_timeout(1500); ok(right(3,True),'and it ends on the last one, with its own chat')
@@ -36,6 +37,10 @@ try:
     for i in order: press(i,110); g.wait_for_timeout(70); hits+=right(i)
     ok(hits==len(order),f'while two bots work, {hits} of {len(order)} clicks switched at once'); ok(not renames(),'and still no Rename'); g.screenshot(path=O+'/working.png')
     g.evaluate('t=>clearInterval(t)',t); g.mouse.move(640,500); g.wait_for_timeout(300); ok(g.locator(f'.tile[data-id="{ids[2]}"].on').count()==1 and g.evaluate("document.querySelectorAll('.tile').length")==5,'the bots are drawn again after the press')
+    # the recording from the MacBook: a bot works, the line hangs, and someone clicks the other one a few times
+    g.wait_for_timeout(900); g.evaluate('window.dead=true'); api('send',{'chat':ids[3],'text':'said meanwhile'}); g.wait_for_timeout(1500)
+    for i in (3,3,3,4,4,0,0,2,3): press(i); g.wait_for_timeout(60); hits=right(i,True); hits or ok(False,f'bot {i} with a dead line')
+    ok(right(3,True) and 'said meanwhile' in g.inner_text('.log') and not renames(),'with a dead line every bot still opens, with its newest messages'); g.screenshot(path=O+'/dead.png'); g.evaluate('window.dead=false')
     # what's sent before the chat came is still there after
     press(0); g.fill('.comp textarea','sent early'); g.press('.comp textarea','Enter'); g.wait_for_timeout(1500); ok(g.locator('.msg.me:has-text("sent early")').count()==1,'a message sent before the chat came stays, once')
     # dragging still works, and Rename is in the menu

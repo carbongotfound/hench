@@ -75,7 +75,8 @@ Bots get Hench's tools over MCP when they run on the Claude CLI (`serveMCP` in `
 
 Traps that cost time before:
 - A bot is a `span` that sticks out of its own box, by more or less depending on the screen's scaling. A rule like `.x span { overflow: hidden }` slices it. `whole.py` finds those.
-- The lineup is drawn new on every update of a bot. Not while the mouse is down on it (`press` in `ui/app.js`), or the click lands on nothing. A click switches before the chat is there (`show`), and Rename is only in the menu: double click for it opened whenever someone clicked again.
+- The lineup is drawn new on every update of a bot. Not while the mouse is down on it (`press` in `ui/app.js`), or the click lands on nothing. All chats are fetched ahead (`ahead`), so a click switches at once even when the line to the main computer hangs, and Rename is only in the menu: double click for it opened whenever someone clicked again.
+- A window has six requests open at most, and the live updates are one. Something slow, like a website's icon (`siteIcon` in `web.go`), must answer within a second or everything behind it waits.
 - Class names are global. `.in` is a text field, `.under` and `.above` are drag markers, `.on` is selected.
 - Services want `http://localhost:PORT/oauth`, not 127.0.0.1, or they refuse the sign-in.
 - GitHub's MCP server doesn't let apps register; use the `gh` token. Google needs the user's own client, and its `/mcp/v1self` address, because Hench can't answer the questions the other one asks. Vercel and Canva only let approved apps in.
