@@ -189,13 +189,13 @@ type going struct {
 // waits says whether the user is waiting for an answer. Also when one tool took their message along already: a bot that asked
 // for several things at once only reads it when the last one is through. Call with r.mu held.
 func (r *Run) waits() bool {
-	return len(r.pending) > 0 || time.Since(r.told) < 30*time.Second // the time is for AIs that don't say when they go on
+	return len(r.pending) > 0 || r.sent || time.Since(r.told) < 30*time.Second // the time is for AIs that don't say when they go on
 }
 
 // reads notes that the AI goes on, so it has everything up to here.
 func (r *Run) reads() {
 	r.mu.Lock()
-	r.told = time.Time{}
+	r.told, r.sent = time.Time{}, false
 	r.mu.Unlock()
 }
 
@@ -294,16 +294,26 @@ func (r *Run) do(t *Tool, a map[string]any, what string) string {
 	return out
 }
 
+const (
+	justSaid = "The user just said: "
+	thenGoOn = "If it asks something, answer that now, before you do anything else. If it adds to the job or changes it, just go on with it in mind. Either way finish the job and put its result in the chat."
+)
+
 // heard adds to a tool's answer what happened meanwhile: other things that finished, and what the user wrote.
 func (r *Run) heard(out string) string {
 	out += r.finished()
 	r.mu.Lock()
 	late, notes := r.pending, r.notes
-	r.pending, r.notes = nil, nil
+	r.notes = nil
+	if r.loop {
+		late = nil // comes as a message of its own, after the last tool
+	} else {
+		r.pending = nil
+	}
 	if len(late) > 0 {
 		r.told = time.Now()
 	}
-	told := time.Since(r.told) < 30*time.Second
+	told := r.waits()
 	r.mu.Unlock()
 	S.Lock()
 	code := userCode(r.Bot)
@@ -315,7 +325,7 @@ func (r *Run) heard(out string) string {
 		out += "\n\n[" + code + " " + strings.Join(notes, "\n") + "]"
 	}
 	if len(late) > 0 {
-		out += "\n\n[" + code + " The user just said: " + strings.Join(late, "\n") + "\nIf it asks something, answer that now, before you do anything else. If it adds to the job or changes it, just go on with it in mind. Either way finish the job and put its result in the chat.]"
+		out += "\n\n[" + code + " " + justSaid + strings.Join(late, "\n") + "\n" + thenGoOn + "]"
 	}
 	return out
 }

@@ -55,17 +55,17 @@ func (r *Run) answerAside(text string) {
 	runMu.Lock()
 	works := runs[r.Chat+"|"+r.Bot] == r
 	if works {
-		r.mu.Lock()
 		switch word {
 		case "ANSWER":
+			r.mu.Lock()
 			r.notes = append(r.notes, note)
+			r.mu.Unlock()
 		case "BOTH":
-			r.pending = append(r.pending, text+"\n(You already answered the question in it: "+clip(says, 600)+". Don't answer it again, do the rest.)")
+			r.hear(text + "\n(You already answered the question in it: " + clip(says, 600) + ". Don't answer it again, do the rest.)")
 		case "DONE":
 		default:
-			r.pending = append(r.pending, text)
+			r.hear(text)
 		}
-		r.mu.Unlock()
 	}
 	runMu.Unlock()
 	if !works && word != "ANSWER" && word != "DONE" { // the job finished meanwhile

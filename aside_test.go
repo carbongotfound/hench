@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -102,5 +103,69 @@ func TestAnswersNextToTheJob(t *testing.T) {
 		if got := append(m, "", "")[min(1, len(m))]; got != want {
 			t.Errorf("%q: %q", s, got)
 		}
+	}
+}
+
+// Claude Code gets what the user writes meanwhile as a message of theirs, not as a line in a tool's result. Also when it's just finishing.
+func TestTellsClaudeWhileItWorks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in is a script")
+	}
+	_, b := setup(t, func(int, string) (string, [][2]string) { return "", nil })
+	bin := filepath.Join(t.TempDir(), "claude")
+	os.WriteFile(bin, []byte(`#!/usr/bin/env python3
+import sys,json,time
+def out(**v): print(json.dumps(v),flush=True)
+def text(l): return json.loads(l)['message']['content'][-1]['text']
+def says(t): out(type='assistant',message={'content':[{'type':'text','text':t}]})
+def ends(): out(type='result',result='x',num_turns=1,usage={'input_tokens':10,'output_tokens':1})
+first=text(sys.stdin.readline())
+if 'quick answer next to your job' in first: says('PASS'); ends(); sys.exit()
+out(type='system',subtype='status',status='requesting'); says('On it.')
+if 'the short one' in first: # done before the message comes: the pipe is closed, and whatever got in still counts
+    time.sleep(.6); ends()
+    for l in sys.stdin: says('AFTER: '+text(l)); ends()
+    sys.exit()
+l=text(sys.stdin.readline()); out(type='system',subtype='status',status='requesting'); says('HEARD: '+l); ends(); sys.stdin.read()
+`), 0700)
+	t.Setenv("HENCH_CLAUDE", bin)
+	S.Cfg.Providers = []Provider{{ID: "p", Kind: "claude-cli"}}
+	sees := func(what string) {
+		t.Helper()
+		for end := time.Now().Add(6 * time.Second); !strings.Contains(texts(b.ID), what); time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("no %q in:\n%s", what, texts(b.ID))
+			}
+		}
+	}
+	userSent(b.ID, "fix the sync", nil, "", "")
+	sees("On it.")
+	userSent(b.ID, "make it louder", []File{{Name: "a.png", Path: "/tmp/a.png", Mime: "image/png"}}, "", "")
+	sees("HEARD: make it louder\n[file: /tmp/a.png]")
+	for end := time.Now().Add(6 * time.Second); len(liveRuns()) > 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("it never finished")
+		}
+	}
+
+	// right when it finishes: through the pipe, or in a new round, but never lost
+	runMu.Lock()
+	r := newRun(b.ID, b.ID, "chat")
+	runMu.Unlock()
+	res, err := claudeCLI(r.ctx, Req{System: "x", Msgs: []LMsg{{Role: "user", Text: "the short one"}}, MCP: "http://127.0.0.1:1", Live: func(send func(string) bool) {
+		go func() {
+			time.Sleep(300 * time.Millisecond)
+			if !send("one more thing") {
+				t.Error("too early to say no")
+			}
+			time.Sleep(time.Second)
+			if send("too late") {
+				t.Error("said yes to something nobody reads")
+			}
+		}()
+	}}, Sink{Delta: func(string) {}, Say: func(string) {}})
+	time.Sleep(1500 * time.Millisecond)
+	if err != nil || res.Text != "AFTER: one more thing" || res.Usage.Out != 2 {
+		t.Fatal(res.Text, res.Usage, err)
 	}
 }

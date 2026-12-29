@@ -262,7 +262,7 @@ func TestLimitOnce(t *testing.T) {
 	const limit = "You've hit your 5-hour limit · resets 8pm (Europe/London)"
 	_, b := setup(t, func(int, string) (string, [][2]string) { return "", nil })
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "claude"), []byte("#!/bin/sh\ncat >/dev/null\ncat <<'X'\n"+`{"type":"assistant","message":{"content":[{"type":"text","text":"`+limit+`"}]}}
+	os.WriteFile(filepath.Join(dir, "claude"), []byte("#!/bin/sh\nread x\ncat <<'X'\n"+`{"type":"assistant","message":{"content":[{"type":"text","text":"`+limit+`"}]}}
 {"type":"result","is_error":true,"result":"`+limit+`"}`+"\nX\nexit 1\n"), 0700)
 	t.Setenv("HENCH_CLAUDE", filepath.Join(dir, "claude"))
 	S.Cfg.Providers = []Provider{{ID: "p", Kind: "claude-cli"}}

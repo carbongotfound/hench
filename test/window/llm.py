@@ -3,7 +3,11 @@ from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 import os; os.makedirs('/tmp/hench-pics',exist_ok=True); LOG=open('/tmp/hench-pics/reqs.jsonl','w')
 PAGE='<!doctype html><title>Desk setup</title><style>body{font:16px system-ui;margin:40px;color:#222}td,th{padding:8px 20px 8px 0;text-align:left;border-bottom:1px solid #ddd}button{padding:8px 16px}</style><h1>Cheap keyboards, ranked</h1><table><tr><th>Board<th>Price<th>Why</tr><tr><td>Board A<td>$39<td>hot swap</tr><tr><td>Board B<td>$45<td>quiet</tr></table><p id=n></p><button onclick="parent.postMessage({run:\'Morning brief\'},\'*\')">Refresh</button><script>n.textContent="script ran";fetch("http://127.0.0.1/").catch(()=>n.textContent+=", network blocked")</script>'
 def plan(body):
-    ms=body['messages']; ms=[m for m in ms if 'The picture the screen tool took' not in str(m.get('content'))]; last=[m for m in ms if m['role']=='user'][-1]['content']
+    ms=[]
+    for m in body['messages']: # what the user writes meanwhile is a message of its own, right behind the last tool's result
+        if ms and m['role']=='user' and str(m.get('content')).startswith('The user just said: ') and ms[-1]['role']=='tool': ms[-1]={**ms[-1],'content':str(ms[-1].get('content'))+'\n'+m['content']}
+        else: ms.append(m)
+    ms=[m for m in ms if 'The picture the screen tool took' not in str(m.get('content'))]; last=[m for m in ms if m['role']=='user'][-1]['content']
     if isinstance(last,list): last=' '.join(p.get('text','') for p in last)
     last=re.sub(r'\[What your tools found before this.*?\[End of that\]\s*','',last,flags=re.S)
     done=0

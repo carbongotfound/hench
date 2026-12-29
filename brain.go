@@ -51,6 +51,9 @@ type Run struct {
 	said    []string
 	usage   Usage
 	logins  map[string]typedIn // by website, what the user typed into a card. Gone with the job
+	send    func(string) bool  // says something to an AI that's working, when it can hear that
+	sent    bool               // it was told something that way and hasn't read it yet
+	loop    bool               // Hench runs the steps itself, so it can put in a message between them
 	notes   []string           // what they wrote that's answered already, for the job to know
 	quit    bool               // stopped by the user, not finished
 	aside   sync.Mutex         // one quick answer at a time, so the next one sees it
@@ -238,7 +241,11 @@ func userSent(chat, text string, files []File, reply, via string) (Msg, error) {
 			r := runs[chat+"|"+id]
 			runMu.Unlock()
 			if r != nil && !open { // with a card open it's most likely the answer to that
-				go r.answerAside(text)
+				said := text
+				for _, f := range m.Files {
+					said += "\n[file: " + f.Path + "]"
+				}
+				go r.answerAside(said)
 				continue
 			}
 			talk(chat, id, text, 0)
@@ -256,9 +263,7 @@ func again(chat, bot, late string, depth int) { answerTo(chat, bot, late, late, 
 func answerTo(chat, bot, text, late string, depth int) {
 	runMu.Lock()
 	if r := runs[chat+"|"+bot]; r != nil {
-		r.mu.Lock()
-		r.pending = append(r.pending, text)
-		r.mu.Unlock()
+		r.hear(text)
 		runMu.Unlock()
 		return
 	}
@@ -289,6 +294,17 @@ func answerTo(chat, bot, text, late string, depth int) {
 	for _, id := range next {
 		talk(chat, id, "", depth+1)
 	}
+}
+
+// hear passes on what the user wrote to a bot that's working.
+func (r *Run) hear(text string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.send != nil && r.send(text) {
+		r.sent = true
+		return
+	}
+	r.pending = append(r.pending, text)
 }
 
 // work runs the bot until it's finished. task is empty when the job is simply the latest chat messages.
@@ -445,10 +461,20 @@ func (r *Run) think(task string) error {
 	sink := r.sink()
 	if strings.HasSuffix(p.Kind, "-cli") {
 		req.MCP = fmt.Sprintf("http://127.0.0.1:%d/mcp/%s", port, r.Key)
+		live := func(send func(string) bool) {
+			r.mu.Lock()
+			r.send, r.sent = send, false
+			r.mu.Unlock()
+		}
+		req.Live = live
 		res, err := ask(r.ctx, p, req, sink)
+		live(nil)
 		r.usage.add(res.Usage)
 		return err
 	}
+	r.mu.Lock()
+	r.loop = true
+	r.mu.Unlock()
 	for i := 0; i < stepMax; i++ {
 		r.reads()
 		res, err := ask(r.ctx, p, req, sink)
@@ -469,8 +495,14 @@ func (r *Run) think(task string) error {
 			req.Msgs = append(req.Msgs, LMsg{Role: "tool", CallID: c.ID, Text: out, Imgs: r.taken()})
 		}
 		r.mu.Lock()
-		halt := r.halt
+		halt, late := r.halt, r.pending
+		if !halt {
+			r.pending = nil
+		}
 		r.mu.Unlock()
+		if len(late) > 0 && !halt {
+			req.Msgs = append(req.Msgs, LMsg{Role: "user", Text: justSaid + strings.Join(late, "\n") + "\n" + thenGoOn})
+		}
 		if halt {
 			return nil
 		}

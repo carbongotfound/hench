@@ -238,6 +238,7 @@ func TestAnswersAnotherAgent(t *testing.T) {
 	}
 	asks := func(what string) {
 		sh(tm + "kill-server")
+		time.Sleep(150 * time.Millisecond) // or the new one still finds the old server
 		os.WriteFile(filepath.Join(dir, "ask"), []byte("printf '"+what+"\\n\\nDo you want to proceed?\\n> 1. Yes\\n  2. No\\n'; read x; echo it got $x; seq 12; sleep 60"), 0600)
 		sh(tm + "new-session -d -s game -x 120 -y 40 -c '" + dir + "' 'sh ask'")
 		shows("2. No")
