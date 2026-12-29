@@ -826,7 +826,7 @@ const lostBar = $('div', { cls: 'lost', role: 'status' })
 function gone(is) {
   if (!!st.lost === is) return
   st.lost = is
-  if (is) { lostBar.textContent = st.me ? `Can't reach ${host().name}. The crew naps until it's back.` : 'Hench stopped. Trying again…'; main.append(lostBar) } else lostBar.remove()
+  if (is) { lostBar.textContent = st.me ? `Can't reach ${host().name}. The crew naps until it's back.` : 'Hench stopped. Trying again…'; main.append(lostBar); if (st.me) netSays(st.here?.name || 'this computer', host().name).then(t => { if (st.lost && t.includes('both off')) lostBar.textContent = `Can't reach ${host().name}. ${t}` }) } else lostBar.remove()
   drawRail()
   if (bot(st.cur)) { drawPill(); drawPage() }
 }
@@ -873,12 +873,20 @@ if (window.henchWin) {
   window.henchMac || addEventListener('fullscreenchange', () => w(document.fullscreenElement ? 'full' : 'back')) // the page only fills the window by itself
   w('ready')
 }
+// Says what's wrong with the way to the host. This computer's half of it Hench can see by itself.
+async function netSays(name, host) {
+  const r = await api('mesh', {}).catch(() => null), on = r && [r.tailscale.length && 'Tailscale', r.meshnet.length && 'NordVPN Meshnet'].filter(Boolean)
+  if (!on) return 'Check that Tailscale or NordVPN Meshnet is running on both computers.'
+  if (!on.length) return `Tailscale and NordVPN Meshnet are both off on ${name}. Turn on the one you use.`
+  return `${on.join(' and ')} ${on.length > 1 ? 'are' : 'is'} running on ${name}, so check ${host}: is it awake, and is ${on.length > 1 ? 'the same one' : on[0]} running there too?`
+}
 // The host is off. The page comes from this computer, so there's still something to say.
 async function asleep() {
-  const h = await api('here'), box = $('div', { cls: 'away' }, avatar({ shape: 1, face: 0, top: 0, color: '#5593f5' }, 'big asleep'), $('h1', {}, h.host + ' is out cold'), $('p', { cls: 'hint' }, `Your bots live there, so ${h.name} is waiting. Wake it up, and check that Tailscale or Meshnet is on in both places. This page comes back by itself.`),
+  const h = await api('here'), net = $('p', { cls: 'net', role: 'status' }), look = async () => { net.textContent = await netSays(h.name, h.host) }, box = $('div', { cls: 'away' }, avatar({ shape: 1, face: 0, top: 0, color: '#5593f5' }, 'big asleep'), $('h1', {}, h.host + ' is out cold'), $('p', { cls: 'hint' }, `Your bots live there, so ${h.name} is waiting. This page comes back by itself.`), net,
     btn('Use ' + h.name + ' on its own', async () => { if (await confirmBox('Disconnect from ' + h.host + '?', 'This computer goes back to its own bots. Nothing on ' + h.host + ' changes.', 'Disconnect')) { await api('leave', {}); location.reload() } }, 'quiet'))
   body.querySelectorAll(':scope > :not(.win)').forEach(e => e.remove())
   body.append(box)
+  look(); setInterval(look, 9000)
   setInterval(async () => { try { await api('state'); location.reload() } catch {} }, 3000)
 }
 body.append(rail, main)

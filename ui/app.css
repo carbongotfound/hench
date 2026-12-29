@@ -501,6 +501,8 @@ button.step { text-decoration: underline; text-decoration-color: var(--dim); tex
 .away h1 { font-size: 34px; margin: 30px 0 8px; }
 .away .btn { margin-top: 20px; }
 .away .hint { font-size: 16px; }
+.away .net { margin-top: 18px; padding: 14px 18px; background: var(--tile); border-radius: var(--r); font-weight: 550; }
+.away .net:empty { visibility: hidden; }
 
 /* the vault */
 .tileof { width: 42px; height: 42px; border: 1px solid var(--ring); display: grid; place-items: center; font: 500 19px Name, sans-serif; flex: none; position: relative; overflow: hidden; }
@@ -588,7 +590,7 @@ button.step { text-decoration: underline; text-decoration-color: var(--dim); tex
 @media (max-width: 860px) { .foot .who-am-i { min-width: 0; } .who-am-i { padding: 0; } .bots { padding-left: 12px; } }
 .light .booth .word { color: #14161a; }
 .lib .th { border-radius: 9px; }
-body:has(> .away) { background: var(--bg); }
+:root:root body:has(> .away) { background: var(--bg); } /* twice, or the snow wins */
 
 /* how full the plan is */
 .fill { flex: 0 1 220px; min-width: 60px; height: 8px; border-radius: 4px; background: var(--ring); overflow: hidden; }
