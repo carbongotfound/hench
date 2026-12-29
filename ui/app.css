@@ -503,6 +503,12 @@ button.step { text-decoration: underline; text-decoration-color: var(--dim); tex
 .away .hint { font-size: 16px; }
 .away .net { margin-top: 18px; padding: 14px 18px; background: var(--tile); border-radius: var(--r); font-weight: 550; }
 .away .net:empty { visibility: hidden; }
+.away .starts { display: flex; justify-content: center; gap: 8px; }
+.away .starts:empty { display: none; }
+.away .starts .btn { margin-top: 14px; }
+.lost:has(.btn) { display: flex; align-items: center; gap: 10px; }
+.lost .btn { height: 30px; color: var(--bg); border-color: color-mix(in srgb, var(--bg) 35%, transparent); }
+.lost .btn:hover { border-color: var(--bg); }
 
 /* the vault */
 .tileof { width: 42px; height: 42px; border: 1px solid var(--ring); display: grid; place-items: center; font: 500 19px Name, sans-serif; flex: none; position: relative; overflow: hidden; }

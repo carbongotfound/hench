@@ -270,7 +270,7 @@ func scan(_ start: AXUIElement, _ query: String) -> [(AXUIElement, Info)] {
     return out
 }
 
-var nudged: Set<pid_t> = []
+var nudged: [pid_t: Date] = [:]
 
 /// The window to look in, plus an open menu or box that sits outside of it.
 func roots(_ a: NSRunningApplication, menus: Bool) -> [AXUIElement] {
@@ -278,8 +278,12 @@ func roots(_ a: NSRunningApplication, menus: Bool) -> [AXUIElement] {
     AXUIElementSetAttributeValue(t, "AXManualAccessibility" as CFString, kCFBooleanTrue)  // apps made with Electron only show their controls when asked
     // Browsers hide what's in a page until they're asked like this, and then need a moment
     if let id = a.bundleIdentifier?.lowercased(), ["chrom", "edgemac", "brave", "thebrowser", "vivaldi", "opera", "comet", "firefox", "mozilla", "zen", "librewolf"].contains(where: id.contains) {
-        AXUIElementSetAttributeValue(t, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
-        if nudged.insert(a.processIdentifier).inserted { nap(1) }
+        let last = nudged[a.processIdentifier]
+        if last == nil || Date().timeIntervalSince(last!) > 30 {  // Chrome starts over with its two seconds of waiting each time it's asked
+            nudged[a.processIdentifier] = Date()
+            AXUIElementSetAttributeValue(t, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+            if last == nil { nap(2.3) }
+        }
     }
     var r = [window(a)].compactMap { $0 }
     if menus, let bar = element(t, kAXMenuBarAttribute) { r.append(bar) }

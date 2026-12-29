@@ -826,7 +826,7 @@ const lostBar = $('div', { cls: 'lost', role: 'status' })
 function gone(is) {
   if (!!st.lost === is) return
   st.lost = is
-  if (is) { lostBar.textContent = st.me ? `Can't reach ${host().name}. The crew naps until it's back.` : 'Hench stopped. Trying again…'; main.append(lostBar); if (st.me) netSays(st.here?.name || 'this computer', host().name).then(t => { if (st.lost && t.includes('both off')) lostBar.textContent = `Can't reach ${host().name}. ${t}` }) } else lostBar.remove()
+  if (is) { lostBar.textContent = st.me ? `Can't reach ${host().name}. The crew naps until it's back.` : 'Hench stopped. Trying again…'; main.append(lostBar); if (st.me) netSays(st.here?.name || 'this computer', host().name).then(n => { if (st.lost && n.off) lostBar.replaceChildren($('span', {}, `Can't reach ${host().name}. ${n.say}`), ...starters(n.start, () => { gone(false); gone(true) })) }) } else lostBar.remove()
   drawRail()
   if (bot(st.cur)) { drawPill(); drawPage() }
 }
@@ -873,20 +873,35 @@ if (window.henchWin) {
   window.henchMac || addEventListener('fullscreenchange', () => w(document.fullscreenElement ? 'full' : 'back')) // the page only fills the window by itself
   w('ready')
 }
-// Says what's wrong with the way to the host. This computer's half of it Hench can see by itself.
+// Says what's wrong with the way to the host, with a button for what can be started here. This computer's half of it Hench can see by itself.
 async function netSays(name, host) {
-  const r = await api('mesh', {}).catch(() => null), on = r && [r.tailscale.length && 'Tailscale', r.meshnet.length && 'NordVPN Meshnet'].filter(Boolean)
-  if (!on) return 'Check that Tailscale or NordVPN Meshnet is running on both computers.'
-  if (!on.length) return `Tailscale and NordVPN Meshnet are both off on ${name}. Turn on the one you use.`
-  return `${on.join(' and ')} ${on.length > 1 ? 'are' : 'is'} running on ${name}, so check ${host}: is it awake, and is ${on.length > 1 ? 'the same one' : on[0]} running there too?`
+  const r = await api('mesh', {}).catch(() => null)
+  if (!r) return { say: 'Check that Tailscale or NordVPN Meshnet is running on both computers.', off: false, start: [] }
+  const on = [r.tailscale.length && 'Tailscale', r.meshnet.length && 'NordVPN Meshnet'].filter(Boolean)
+  const say = !on.length ? `Tailscale and NordVPN Meshnet are both off on ${name}. ${r.has.length ? 'Turn on the one you use.' : 'Neither seems to be installed here.'}` : `${on.join(' and ')} ${on.length > 1 ? 'are' : 'is'} running on ${name}, so check ${host}: is it awake, and is ${on.length > 1 ? 'the same one' : on[0]} running there too?`
+  return { say, off: !on.length, start: r.has.filter(k => !r[k].length) }
 }
+const starters = (keys, done) => keys.map(k => {
+  const b = btn(k === 'tailscale' ? 'Start Tailscale' : 'Open NordVPN', async () => {
+    b.disabled = true; b.textContent = 'Starting…'
+    try { const r = await api('mesh', { do: 'start', text: k }); note(r.say) } catch (e) { note(e.message) }
+    done()
+  })
+  return b
+})
 // The host is off. The page comes from this computer, so there's still something to say.
 async function asleep() {
-  const h = await api('here'), net = $('p', { cls: 'net', role: 'status' }), look = async () => { net.textContent = await netSays(h.name, h.host) }, box = $('div', { cls: 'away' }, avatar({ shape: 1, face: 0, top: 0, color: '#5593f5' }, 'big asleep'), $('h1', {}, h.host + ' is out cold'), $('p', { cls: 'hint' }, `Your bots live there, so ${h.name} is waiting. This page comes back by itself.`), net,
+  const h = await api('here'), net = $('p', { cls: 'net', role: 'status' }), row = $('div', { cls: 'starts' }), box = $('div', { cls: 'away' }, avatar({ shape: 1, face: 0, top: 0, color: '#5593f5' }, 'big asleep'), $('h1', {}, h.host + ' is out cold'), $('p', { cls: 'hint' }, `Your bots live there, so ${h.name} is waiting. This page comes back by itself.`), net, row,
     btn('Use ' + h.name + ' on its own', async () => { if (await confirmBox('Disconnect from ' + h.host + '?', 'This computer goes back to its own bots. Nothing on ' + h.host + ' changes.', 'Disconnect')) { await api('leave', {}); location.reload() } }, 'quiet'))
   body.querySelectorAll(':scope > :not(.win)').forEach(e => e.remove())
   body.append(box)
-  look(); setInterval(look, 9000)
+  let had = ''
+  const look = async again => {
+    const n = await netSays(h.name, h.host), now = n.start.join()
+    net.textContent = n.say
+    if (again === true || now !== had) { had = now; row.replaceChildren(...starters(n.start, () => look(true))) } // not while one is starting
+  }
+  look(); setInterval(look, 5000)
   setInterval(async () => { try { await api('state'); location.reload() } catch {} }, 3000)
 }
 body.append(rail, main)
