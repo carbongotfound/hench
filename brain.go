@@ -179,6 +179,12 @@ func (r *Run) stop() {
 	r.cancel()
 }
 
+func (r *Run) quits() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.quit
+}
+
 func stopChat(chat string) {
 	runMu.Lock()
 	defer runMu.Unlock()
@@ -213,6 +219,13 @@ func addressed(g *Bot, text, skip string) []string {
 
 // userSent posts what the user wrote and puts the right bots to work.
 func userSent(chat, text string, files []File, reply, via string) (Msg, error) {
+	return sent(chat, text, files, reply, via, false)
+}
+
+// cardSaid is what the user answered on a card. The job asked for it, so it's no question to anyone.
+func cardSaid(chat, text string) (Msg, error) { return sent(chat, text, nil, "", "", true) }
+
+func sent(chat, text string, files []File, reply, via string, card bool) (Msg, error) {
 	S.Lock()
 	b := S.bot(chat)
 	S.Unlock()
@@ -240,7 +253,7 @@ func userSent(chat, text string, files []File, reply, via string) (Msg, error) {
 			runMu.Lock()
 			r := runs[chat+"|"+id]
 			runMu.Unlock()
-			if r != nil && !open { // with a card open it's most likely the answer to that
+			if r != nil && !open && !card && !r.quits() { // with a card open it's most likely the answer to that
 				said := text
 				for _, f := range m.Files {
 					said += "\n[file: " + f.Path + "]"
@@ -263,6 +276,12 @@ func again(chat, bot, late string, depth int) { answerTo(chat, bot, late, late, 
 func answerTo(chat, bot, text, late string, depth int) {
 	runMu.Lock()
 	if r := runs[chat+"|"+bot]; r != nil {
+		if r.quits() { // stopped and about to be gone: this is for a new job
+			runMu.Unlock()
+			time.Sleep(50 * time.Millisecond)
+			answerTo(chat, bot, text, late, depth)
+			return
+		}
 		r.hear(text)
 		runMu.Unlock()
 		return

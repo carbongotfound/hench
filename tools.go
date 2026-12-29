@@ -732,7 +732,7 @@ func answerCard(chat, id, do, text string) error {
 		name := card.Rule
 		if do != "save" || text == "" {
 			setCard(chat, id, "denied")
-			_, err := userSent(chat, "I'm not giving you "+plainName(name)+".", nil, "", "")
+			_, err := cardSaid(chat, "I'm not giving you "+plainName(name)+".")
 			return err
 		}
 		S.Lock()
@@ -746,7 +746,7 @@ func answerCard(chat, id, do, text string) error {
 		S.save("vault", "keys")
 		S.Unlock()
 		setCard(chat, id, "answered")
-		_, err := userSent(chat, "Saved "+label+" in the vault. Use it as "+name+".", nil, "", "")
+		_, err := cardSaid(chat, "Saved "+label+" in the vault. Use it as "+name+".")
 		return err
 	case "login":
 		filled := do == "login"
@@ -779,7 +779,7 @@ func answerCard(chat, id, do, text string) error {
 		}
 	case "ask":
 		setCard(chat, id, "answered")
-		_, err := userSent(chat, text, nil, "", "")
+		_, err := cardSaid(chat, text)
 		return err
 	}
 	return nil

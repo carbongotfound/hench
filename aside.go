@@ -29,6 +29,15 @@ var (
 	asideWord = regexp.MustCompile(`(?s)^\W*(ANSWER|BOTH|PASS|DONE)\b[\s:,.*-]*(.*)$`)
 )
 
+// shows sets the status of a job that's still there. One that's done meanwhile would look busy for good.
+func (r *Run) shows(state, tool string) {
+	runMu.Lock()
+	defer runMu.Unlock()
+	if runs[r.Chat+"|"+r.Bot] == r {
+		r.status(state, tool)
+	}
+}
+
 func (r *Run) answerAside(text string) {
 	r.aside.Lock()
 	defer r.aside.Unlock()
@@ -36,13 +45,13 @@ func (r *Run) answerAside(text string) {
 	was, tool := r.state, r.tool
 	r.mu.Unlock()
 	const busy = "Answering you"
-	r.status(busy, "")
+	r.shows(busy, "")
 	word, says := r.quick(text, was)
 	r.mu.Lock()
 	quit, same := r.quit, r.state == busy
 	r.mu.Unlock()
 	if same { // or the job is at the next step already
-		r.status(was, tool)
+		r.shows(was, tool)
 	}
 	if quit {
 		return

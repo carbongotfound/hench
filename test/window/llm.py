@@ -59,7 +59,7 @@ def plan(body):
     if 'ship' in l: return one('Tests pass, 3 commits ready.',('run',{'cmd':'git push origin main'}),'Pushed.')
     if 'server' in l: return one('',('run',{'cmd':'cat ~/.ssh/config'}),'Got the address.')
     if 'only talk' in l: return one('',('bot',{'to':'Guv','instructions':'Keep track of what Sam has going on. Answer in one line unless asked for more. Never suggest meetings before 10.'}),'Saved.')
-    if 'weather' in l and not done: return 'I need a key for that weather site.',[('ask',{'q':'Paste your OpenWeather key','secret':'WEATHER_KEY'})]
+    if 'weather' in l and 'in the vault' not in l and not done: return 'I need a key for that weather site.',[('ask',{'q':'Paste your OpenWeather key','secret':'WEATHER_KEY'})]
     if 'compare' in l:
         if not done: return 'On it. Snoop can check the prices.',[('bot',{'to':'Snoop','job':'find prices for two cheap keyboards'})]
         if done==1: return '',[('show',{'page':'Cheap keyboards','html':PAGE})]

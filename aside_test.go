@@ -98,6 +98,24 @@ func TestAnswersNextToTheJob(t *testing.T) {
 		}
 	}
 
+	// written right after Stop, while the old job is still packing up: that starts a new one
+	fresh(func(n int, body string) (string, [][2]string) {
+		if strings.Contains(body, "mail sara") {
+			return "Mailed her.", nil
+		}
+		return "", [][2]string{{"run", `{"doing":"x","cmd":"trap '' TERM; sleep 2"}`}}
+	}, nil)
+	userSent(b.ID, "tidy up", nil, "", "")
+	time.Sleep(400 * time.Millisecond)
+	runMu.Lock()
+	r := runs[b.ID+"|"+b.ID]
+	runMu.Unlock()
+	r.stop()
+	userSent(b.ID, "mail sara", nil, "", "")
+	if !posted("Mailed her.", 6*time.Second) {
+		t.Fatal(texts(b.ID))
+	}
+
 	for s, want := range map[string]string{"ANSWER: Yes.": "ANSWER", "**BOTH** Yes.": "BOTH", "PASS": "PASS", "DONE.": "DONE", "Done, it's the TDS one": "", "I'd pass on that": ""} {
 		m := asideWord.FindStringSubmatch(s)
 		if got := append(m, "", "")[min(1, len(m))]; got != want {
