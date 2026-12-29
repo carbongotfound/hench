@@ -168,7 +168,7 @@ func TestLookingNeedsNoCard(t *testing.T) {
 	os.WriteFile(filepath.Join(work, "build.sh"), []byte("rm -rf /tmp/nothing-here"), 0644)
 	run := func(cmd, dir string) string {
 		r := newRun(b.ID, b.ID, "chat")
-		stop := time.AfterFunc(700*time.Millisecond, r.cancel) // it only gets that far when it waits for a yes
+		stop := time.AfterFunc(2*time.Second, r.cancel) // it only gets that far when it waits for a yes
 		defer stop.Stop()
 		out, err := r.tRun(map[string]any{"cmd": cmd, "dir": dir})
 		if err != nil {

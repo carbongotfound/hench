@@ -1,25 +1,66 @@
+# Builds and tests a beta on this branch only. It comes out in the private repo, so what gets built here is locked and no release is made.
 name: tests
 on: { push: { branches: [tests] } }
 permissions: { contents: read }
 env: { GOFLAGS: -mod=vendor }
 jobs:
   mac:
-    runs-on: macos-15
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with: { go-version-file: go.mod, cache: false }
-      - run: x=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1); [ -z "$x" ] || sudo xcode-select -s "$x"
-      - run: mkdir -p out && swiftc -O -target arm64-apple-macos13 mac/screen.swift -o out/HenchScreen
-      - run: bash try/diag/run.sh
-  new:
     runs-on: macos-latest
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod, cache: false }
-      - run: x=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1); [ -z "$x" ] || sudo xcode-select -s "$x"
-      - run: mkdir -p out && swiftc -O -target arm64-apple-macos13 mac/screen.swift -o out/HenchScreen
-      - run: bash try/diag/run.sh
+      - run: brew install --quiet makensis
+      - run: x=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1); [ -z "$x" ] || sudo xcode-select -s "$x"; swiftc --version; swiftc -O -target arm64-apple-macos13 mac/screen.swift -o /tmp/HenchScreen
+      - run: go test -timeout 3m .
+      - run: '[ -n "$HENCH_CERT" ] || { echo "HENCH_CERT is missing"; exit 1; }; ./build.sh'
+        env: { HENCH_CERT: "${{ secrets.HENCH_CERT }}" }
+      - run: go test -timeout 9m -run TestRealScreen -v .
+        env: { HENCH_REAL: "1", HENCH_SCREEN: "${{ github.workspace }}/out/Hench.app/Contents/MacOS/HenchScreen" }
+      - run: sh test/mac.sh
+      - run: sh try/try.sh
+      - name: lock
+        if: always()
+        env:
+          HENCH_CERT: "${{ secrets.HENCH_CERT }}"
+          PUB: |
+            -----BEGIN PUBLIC KEY-----
+            MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAltouHfDkc2TZ0/X6J5pa
+            ldzYSboFv4TdIyk6QaSvsOcU9j0jVcfTKll0I9rEOzAmmB76DvtR7Kk60B3HRedA
+            J5esoTNPuSpsab5cmftpouXRCv6AeRZxJKK4AODKI18+jIujrWK6K/DB8uylNTkr
+            Abhlem5hT0x2wWuecc3RdeOSGijqXuIVSP5MzoPlhrLKznn06SnXoKouuKK4wW0u
+            qA1+R4SsU0TPjbA9Ciq2bgyWMhQo3K+zmRHcjkamv5yAvfneZe8iz4nzfmb8XB2H
+            Sqc0Hx8A0DDaXiKTKv9qhaKqsvMZSB42z1tjjezwHGcUJ/korRjCfZsgQTCchK9V
+            SvV1LTG9I0ijAiSLA1PtjXegdRsgyl1wf6ha+TDrKiAYc0Ou09DPYZybKmGqaYaJ
+            TiKv/Kz3dvoCz7RGVJeaX3F7O0pSzaFDWqg3ZCLWXeXqzvRRYUafokZEmfs7rVAc
+            U5z2/63VoCGQE8J/pA3QcGtZ+fQwyzXy1Im1VAdFG3mvAgMBAAE=
+            -----END PUBLIC KEY-----
+        run: |
+          set -e; mkdir -p locked; export P=$(printf 'hench-build%s' "$HENCH_CERT" | shasum -a 256 | cut -d' ' -f1); echo "::add-mask::$P"
+          cd out; shasum -a 256 Hench-Setup.exe Hench.exe Hench.dmg Hench-Mac.zip | tee sums; tar cf /tmp/apps.tar sums Hench-Setup.exe Hench.exe Hench.dmg Hench-Mac.zip; rm sums; cd ..
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -salt -pass env:P -in /tmp/apps.tar -out locked/apps.enc
+          echo "$PUB" > /tmp/pub.pem; printf %s "$P" | openssl pkeyutl -encrypt -pubin -inkey /tmp/pub.pem -out locked/key.enc
+          tar cf /tmp/pics.tar -C /tmp/pics .; openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -salt -pass env:P -in /tmp/pics.tar -out locked/pics.enc
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: locked, path: locked, retention-days: 1 }
+  windows:
+    needs: mac
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod, cache: false }
+      - run: go test -timeout 3m .
+      - uses: actions/download-artifact@v4
+        with: { name: locked, path: locked }
+      - shell: bash
+        env: { HENCH_CERT: "${{ secrets.HENCH_CERT }}" }
+        run: |
+          set -e; mkdir -p out; export P=$(printf 'hench-build%s' "$HENCH_CERT" | sha256sum | cut -d' ' -f1); echo "::add-mask::$P"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -pass env:P -in locked/apps.enc | tar xf - -C out; cd out && sha256sum -c sums
+      - run: go test -timeout 9m -run TestRealScreen -v .
+        env: { HENCH_REAL: "1" }
+      - run: ./test/windows.ps1
