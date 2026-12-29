@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-const version = "0.2.0-beta.16"
+const version = "0.2.0-beta.17"
 
 var port int
 
@@ -123,7 +123,7 @@ func stopEverything() {
 	runMu.Lock()
 	defer runMu.Unlock()
 	for _, r := range runs {
-		r.cancel()
+		r.stop()
 	}
 }
 

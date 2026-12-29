@@ -28,6 +28,7 @@ type fake struct {
 	mu   sync.Mutex
 	reqs []map[string]any
 	raw  []string
+	side func(body string) string // the quick answer next to a job, PASS when a test doesn't care
 	fn   func(n int, body string) (text string, calls [][2]string)
 }
 
@@ -35,12 +36,19 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, q *http.Request) {
 	b, _ := io.ReadAll(q.Body)
 	var m map[string]any
 	json.Unmarshal(b, &m)
-	f.mu.Lock()
-	f.reqs = append(f.reqs, m)
-	f.raw = append(f.raw, string(b))
-	n := len(f.reqs)
-	f.mu.Unlock()
-	text, calls := f.fn(n, string(b))
+	text, calls, n := "PASS", [][2]string(nil), 0
+	if strings.Contains(string(b), "[A quick answer next to your job]") {
+		if f.side != nil {
+			text = f.side(string(b))
+		}
+	} else {
+		f.mu.Lock()
+		f.reqs = append(f.reqs, m)
+		f.raw = append(f.raw, string(b))
+		n = len(f.reqs)
+		f.mu.Unlock()
+		text, calls = f.fn(n, string(b))
+	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	put := func(v any) { x, _ := json.Marshal(v); fmt.Fprintf(w, "data: %s\n\n", x) }
 	type o = map[string]any

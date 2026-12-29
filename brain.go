@@ -51,6 +51,9 @@ type Run struct {
 	said    []string
 	usage   Usage
 	logins  map[string]typedIn // by website, what the user typed into a card. Gone with the job
+	notes   []string           // what they wrote that's answered already, for the job to know
+	quit    bool               // stopped by the user, not finished
+	aside   sync.Mutex         // one quick answer at a time, so the next one sees it
 	told    time.Time          // when a tool took along what the user wrote, until the AI read it
 	mailed  bool               // it heard that a sign-in code may be in the user's mail
 	denied  map[string]bool
@@ -165,12 +168,20 @@ func newRun(chat, bot, origin string) *Run {
 	return r
 }
 
+// stop is for the user's Stop. Finishing cancels a run too, and what they wrote last still counts then.
+func (r *Run) stop() {
+	r.mu.Lock()
+	r.quit = true
+	r.mu.Unlock()
+	r.cancel()
+}
+
 func stopChat(chat string) {
 	runMu.Lock()
 	defer runMu.Unlock()
 	for _, r := range runs {
 		if r.Chat == chat {
-			r.cancel()
+			r.stop()
 		}
 	}
 }
@@ -205,7 +216,7 @@ func userSent(chat, text string, files []File, reply, via string) (Msg, error) {
 	if b == nil {
 		return Msg{}, errors.New("that chat no longer exists")
 	}
-	closeCards(chat)
+	open := closeCards(chat)
 	m := S.post(chat, Msg{From: "me", Text: text, Files: files, Reply: reply, Via: via})
 	targets := []string{chat}
 	if b.Group {
@@ -223,6 +234,13 @@ func userSent(chat, text string, files []File, reply, via string) (Msg, error) {
 	}
 	go func() {
 		for _, id := range targets {
+			runMu.Lock()
+			r := runs[chat+"|"+id]
+			runMu.Unlock()
+			if r != nil && !open { // with a card open it's most likely the answer to that
+				go r.answerAside(text)
+				continue
+			}
 			talk(chat, id, text, 0)
 		}
 	}()

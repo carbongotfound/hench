@@ -548,7 +548,7 @@ func (r *Run) brake(d *Device) {
 			x.mu.Unlock()
 			top = x
 		}
-		top.cancel() // and with it everyone who works for it
+		top.stop() // and with it everyone who works for it
 	}()
 }
 

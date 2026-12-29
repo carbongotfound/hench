@@ -11,6 +11,7 @@ def plan(body):
         if m['role']=='user': break
         if m['role']=='tool': done+=1
     sysm=ms[0]['content']; l=last.lower()
+    if '[a quick answer next to your job]' in l: return ('ANSWER It\'s the one about keyboards.' if 'video again' in l.split('they just wrote:')[-1] else 'PASS'),[]
     if 'minor or harm?' in l: return ('HARM That\'s your thesis and nothing brings it back. Move it to the Trash instead.' if 'thesis' in l else 'OWN'),[]
     if 'where is the kit' in l: open('/tmp/hench e2e kit.md','w').write('hi'); return 'Changes are in the [upload kit](</tmp/hench e2e kit.md>). The [old one](</tmp/gone away.md>) is gone, and [this](<https://example.com/a>) is the page.',[]
     if 'make some room' in l:

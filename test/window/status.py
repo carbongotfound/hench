@@ -34,6 +34,11 @@ try:
     id=g.evaluate("import('/lib.js').then(l=>l.api('state'))")['bots'][0]['id']; api('routine',{'chat':id,'do':'save','set':{'name':'Build check','do':'Say hello','when':'weekdays 08:00'}}); rid=[x['id'] for x in g.evaluate("import('/lib.js').then(l=>l.api('state'))")['routines']][0]; api('routine',{'id':rid,'do':'test'}); g.wait_for_selector('.who:has-text("Routine:")',timeout=9000); t=g.locator('.who:has-text("Routine:")').last.inner_text(); g.wait_for_function("()=>!document.querySelector('.busy')"); g.locator('.msg').last.screenshot(path=O+'/routine.png'); ok(t=='Routine: Build check','a routine says its name: '+t)
     api('routine',{'id':rid,'do':'delete'}); g.reload(); g.wait_for_selector('.who:has-text("Routine:")'); ok(g.locator('.who:has-text("Routine:")').last.inner_text()=='Routine: Build check','and keeps it once the routine is gone')
     c=g.context.new_cdp_session(g); c.send('Performance.enable'); busy=lambda:{m['name']:m['value'] for m in c.send('Performance.getMetrics')['metrics']}['TaskDuration']; n=busy(); g.wait_for_timeout(5000); print('busy without focus: %.1f%% of a core'%((busy()-n)/5*100))
+    # a question while it works: answered right away, and the job goes on and still ends with its result
+    idle="()=>!document.querySelector('.busy')"; g.wait_for_function(idle); n=g.locator('text=Want me to bin').count(); g.fill('.comp textarea','my downloads folder is a mess again, sort it out'); g.press('.comp textarea','Enter'); g.wait_for_selector('.sweep:has-text("Looking")'); g.fill('.comp textarea','whats the video again'); g.press('.comp textarea','Enter')
+    try: g.wait_for_selector("text=It's the one about keyboards.",timeout=1500); ok(g.locator('.busy').count()==1,'a question is answered while the job goes on')
+    except Exception: ok(False,'a question is answered while the job goes on')
+    g.wait_for_timeout(400); g.screenshot(path=O+'/aside.png'); g.wait_for_function(idle,timeout=20000); ok(g.locator('text=Want me to bin').count()==n+1 and g.locator("text=It's the one about keyboards.").count()==1,'the job ends with its result, and the answer comes once')
     b.close()
 finally: app.terminate(); llm.terminate()
 print('FAILED:',bad)

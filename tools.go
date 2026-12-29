@@ -298,8 +298,8 @@ func (r *Run) do(t *Tool, a map[string]any, what string) string {
 func (r *Run) heard(out string) string {
 	out += r.finished()
 	r.mu.Lock()
-	late := r.pending
-	r.pending = nil
+	late, notes := r.pending, r.notes
+	r.pending, r.notes = nil, nil
 	if len(late) > 0 {
 		r.told = time.Now()
 	}
@@ -310,6 +310,9 @@ func (r *Run) heard(out string) string {
 	S.Unlock()
 	if told {
 		r.status("Reading your message", "") // or it looks like it's ignoring them while it thinks
+	}
+	if len(notes) > 0 {
+		out += "\n\n[" + code + " " + strings.Join(notes, "\n") + "]"
 	}
 	if len(late) > 0 {
 		out += "\n\n[" + code + " The user just said: " + strings.Join(late, "\n") + "\nIf it asks something, answer that now, before you do anything else. If it adds to the job or changes it, just go on with it in mind. Either way finish the job and put its result in the chat.]"
@@ -638,7 +641,7 @@ func setCard(chat, id, state string) {
 }
 
 // closeCards expires a chat's open cards when the user writes instead of answering.
-func closeCards(chat string) {
+func closeCards(chat string) (closed bool) {
 	S.Lock()
 	var open []string
 	for _, m := range S.log(chat).msgs {
@@ -654,6 +657,7 @@ func closeCards(chat string) {
 		if stays {
 			continue
 		}
+		closed = true
 		setCard(chat, id, "expired")
 		waitMu.Lock()
 		if ch := waiting[id]; ch != nil {
@@ -664,6 +668,7 @@ func closeCards(chat string) {
 		}
 		waitMu.Unlock()
 	}
+	return closed
 }
 
 func answerCard(chat, id, do, text string) error {
