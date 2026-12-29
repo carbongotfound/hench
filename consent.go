@@ -233,8 +233,10 @@ func weighApp(tool, args string, destructive, readOnly bool) worry {
 		return worry{"buy", "", false}
 	case sends.MatchString(name) && !strings.Contains(name, "draft"), things.MatchString(name) && !looks && !readOnly, strings.Contains(args, `"attendees"`) && !looks: // inviting people emails them
 		return worry{"send", "", false}
-	case deletes.MatchString(name), destructive && !looks:
+	case deletes.MatchString(name):
 		return worry{"delete", "The app can't bring it back.", false}
+	case destructive && !looks && !readOnly && !luaLooks(args): // the app only says that this tool could, not that it does
+		return worry{"danger", "The app says this can change or remove things.", false}
 	}
 	return worry{}
 }

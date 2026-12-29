@@ -44,7 +44,7 @@ func TestWeigh(t *testing.T) {
 		des, ro    bool
 		want       string
 	}{{"gmail_send_email", "{}", false, false, "send"}, {"gmail_find_email", "{}", false, true, ""}, {"gmail_create_draft", "{}", false, false, ""}, {"createOrder", "{}", false, false, "buy"}, {"get_order", "{}", false, true, ""}, {"list_messages", "{}", false, false, ""}, {"slack_post", "{}", false, false, "send"},
-		{"create_event", `{"attendees":["a"]}`, false, false, "send"}, {"create_event", "{}", false, false, ""}, {"delete_page", "{}", false, false, "delete"}, {"update_page", "{}", false, false, ""}, {"reset_board", "{}", true, false, "delete"}, {"send_money", "{}", false, true, "send"}, {"checkout_cart", "{}", false, true, "buy"}} {
+		{"create_event", `{"attendees":["a"]}`, false, false, "send"}, {"create_event", "{}", false, false, ""}, {"delete_page", "{}", false, false, "delete"}, {"update_page", "{}", false, false, ""}, {"reset_board", "{}", true, false, "danger"}, {"send_money", "{}", false, true, "send"}, {"checkout_cart", "{}", false, true, "buy"}} {
 		if got := weighApp(x.tool, x.args, x.des, x.ro).kind; got != x.want {
 			t.Errorf("%s %s: got %q, want %q", x.tool, x.args, got, x.want)
 		}

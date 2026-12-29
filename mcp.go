@@ -472,7 +472,7 @@ func (r *Run) tApp(a map[string]any) (string, error) {
 			}
 			show, _ := json.MarshalIndent(args, "", "  ")
 			w := weighApp(name, string(show), t.Annotate.Destructive, t.Annotate.ReadOnly)
-			title := map[string]string{"send": "Send this with ", "buy": "Buy this with ", "delete": "Delete this for good in ", "": "Do this in "}[w.kind]
+			title := map[string]string{"send": "Send this with ", "buy": "Buy this with ", "delete": "Delete this for good in ", "danger": "Do this in ", "": "Do this in "}[w.kind]
 			text, err := r.permit(title+x.Name+"?", string(show), "app: "+x.Name+"/"+name, w, argStr(a, "ok"), true)
 			if err != nil {
 				return "", err

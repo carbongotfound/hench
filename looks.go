@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"regexp"
 	"runtime"
 	"strings"
@@ -690,6 +691,52 @@ func (p *shReader) reads(t *looker, args []shWord, fed, here bool) bool {
 		p.opens = append(p.opens, shWord{s: "."})
 	}
 	return t.most == 0 || files <= t.most
+}
+
+// ---- Luau, which Roblox Studio runs for a bot ----
+
+var (
+	luaWords = regexp.MustCompile(`(?s)--\[\[.*?\]\]|--[^\n]*|"(\\.|[^"\\\n])*"|'(\\.|[^'\\\n])*'`)
+	luaSets  = regexp.MustCompile(`[.\]]\s*\w*\s*([-+*/%^]|\.\.)?=[^=]`) // a property, or something in a table
+	luaCalls = regexp.MustCompile(`([:.]?)\s*(\w+)\s*[({"]`)
+	luaOdd   = regexp.MustCompile("[\\])]\\s*[({\"]|\\[=*\\[|`|::")
+	luaFuncs = regexp.MustCompile(`\bfunction\s+(\w+)\s*\(|\blocal\s+(\w+)\s*=\s*function\b`)
+	luaMild  = named(`getchildren getdescendants getservice findfirstchild findfirstchildofclass findfirstchildwhichisa findfirstancestor findfirstancestorofclass findfirstancestorwhichisa waitforchild isa isdescendantof isancestorof getfullname getattribute getattributes gettags hastag getdebugid
+		getpivot getboundingbox getextentssize sub gsub gmatch match find lower upper split format rep len byte char reverse concat insert sort unpack clone freeze floor ceil abs min max round sqrt clamp time clock date
+		print warn pairs ipairs next type typeof tostring tonumber select error assert function if elseif and or not return while until in then else do local for repeat end`)
+)
+
+// luaLooks says whether the code for an app's tool only reads the place it's in. It has to know every call in it.
+func luaLooks(args string) bool {
+	var a map[string]any
+	if json.Unmarshal([]byte(args), &a) != nil {
+		return false
+	}
+	code := ""
+	for k, v := range a {
+		if s, ok := v.(string); ok && regexp.MustCompile(`(?i)^(code|source|script|luau?|command)$`).MatchString(k) {
+			code += s + "\n"
+		}
+	}
+	code = luaWords.ReplaceAllStringFunc(code, func(s string) string {
+		if s[0] == '-' {
+			return " "
+		}
+		return `""`
+	})
+	if strings.TrimSpace(code) == "" || luaSets.MatchString(code) || luaOdd.MatchString(code) {
+		return false
+	}
+	own := map[string]bool{}
+	for _, m := range luaFuncs.FindAllStringSubmatch(code, -1) {
+		own[m[1]+m[2]] = true
+	}
+	for _, m := range luaCalls.FindAllStringSubmatch(code, -1) {
+		if !luaMild[strings.ToLower(m[2])] && !(m[1] == "" && own[m[2]]) || strings.EqualFold(m[2], "clone") && m[1] == ":" {
+			return false
+		}
+	}
+	return true
 }
 
 // ---- PowerShell ----
