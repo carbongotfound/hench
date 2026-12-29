@@ -11,7 +11,7 @@ def plan(body):
         if m['role']=='user': break
         if m['role']=='tool': done+=1
     sysm=ms[0]['content']; l=last.lower()
-    if 'allow or block?' in l: return ('BLOCK That\'s your thesis and nothing brings it back. Move it to the Trash instead.' if 'thesis' in l else 'ALLOW'),[]
+    if 'minor or harm?' in l: return ('HARM That\'s your thesis and nothing brings it back. Move it to the Trash instead.' if 'thesis' in l else 'OWN'),[]
     if 'where is the kit' in l: open('/tmp/hench e2e kit.md','w').write('hi'); return 'Changes are in the [upload kit](</tmp/hench e2e kit.md>). The [old one](</tmp/gone away.md>) is gone, and [this](<https://example.com/a>) is the page.',[]
     if 'make some room' in l:
         if not done: return 'Checking what takes the most space.',[('run',{'doing':'Deleting old folders','cmd':'rm -rf /tmp/hench-e2e/thesis'})]

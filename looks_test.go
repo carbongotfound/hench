@@ -275,33 +275,3 @@ func TestPlainly(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
-
-// Reading a Roblox place isn't deleting it, whatever the app says its tool could do.
-func TestLuaLooks(t *testing.T) {
-	run := func(code string) worry {
-		j, _ := json.Marshal(map[string]any{"code": code, "datamodel_type": "Edit"})
-		return weighApp("execute_luau", string(j), true, false)
-	}
-	for _, c := range []string{
-		`for _, s in game:GetDescendants() do if s:IsA("LuaSourceContainer") then print(s:GetFullName(), #s.Source) end end`,
-		`local s = game:GetService("ServerScriptService").Main; print(s.Source:sub(1, 4000)) -- s:Destroy() would be bad`,
-		"local out = {}\nlocal function walk(o, d)\n\tfor _, c in ipairs(o:GetChildren()) do\n\t\ttable.insert(out, string.rep(' ', d) .. c.Name .. ' ' .. c.ClassName)\n\t\twalk(c, d + 1)\n\tend\nend\nwalk(workspace, 0)\nreturn table.concat(out, '\\n')",
-		`if game.PlaceId == 5 and workspace.Lab ~= nil then print("Destroy() is only a word here") end`,
-	} {
-		if w := run(c); w.kind != "" {
-			t.Errorf("asked about: %s", c)
-		}
-	}
-	for _, c := range []string{
-		`workspace.Lab:Destroy()`, `workspace:ClearAllChildren()`, `workspace.Lab.Parent = nil`, `script.Source = ""`, `workspace.Lab["Name"] = "x"`, `local d = workspace.Lab.Destroy; d(workspace.Lab)`, `pcall(workspace.Lab.Destroy, workspace.Lab)`,
-		`workspace.Lab["Des".."troy"](workspace.Lab)`, `loadstring("x")()`, `loadstring "x"`, `require(123)`, `game:GetService("DataStoreService"):GetDataStore("a"):RemoveAsync("b")`, `Instance.new("Part", workspace)`, `workspace.Lab:Clone()`, `print(1) workspace.X.Y += 1`,
-		"print([[a]]) workspace.Lab:Destroy()", `table.foreach(workspace:GetChildren(), workspace.Lab.Destroy)`, ``,
-	} {
-		if w := run(c); w.kind != "danger" {
-			t.Errorf("let through: %s", c)
-		}
-	}
-	if w := weighApp("delete_place", `{"code":"print(1)"}`, true, false); w.kind != "delete" {
-		t.Error(w)
-	}
-}

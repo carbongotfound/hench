@@ -519,7 +519,7 @@ func (r *Run) permitAt(title, detail, say, rule string, w worry, ok string, edit
 		return b != nil && !asked && (w.kind == "" || w.kind == "send" && (level(b) > 0 || allowRule(rule)) || w.kind != "buy" && !w.hard && level(b) > 1)
 	}
 	yes := free()
-	alone := yes && level(b) == 2 && (w.kind == "delete" || w.kind == "danger") || !yes && !asked && level(b) == 1 && w.why == answersIt // for that one Relaxed only asks when the check says no
+	alone := yes && level(b) == 2 && (w.kind == "delete" || w.kind == "danger") || !yes && !asked && level(b) == 1 && w.maybe() // there Relaxed only asks when the check says no
 	S.Unlock()
 	if alone && !r.allowed(ok, w.kind) {
 		err := r.check(title, detail, w, facts)
@@ -1005,6 +1005,12 @@ func saveNew(p string, from io.Reader) error {
 
 // ---- commands ----
 
+// Something of the user's that was moved into a temp folder isn't scratch, so then deleting there goes to the check again.
+var (
+	intoTemp = regexp.MustCompile(`(?i)` + start + `(mv|mi|move|move-item)\s[^;|&\n]*(/tmp\b|\$env:te?mp|\$TMPDIR)`)
+	movedTo  sync.Map // by chat, when
+)
+
 func (r *Run) tRun(a map[string]any) (string, error) {
 	cmd := strings.TrimSpace(argStr(a, "cmd"))
 	if cmd == "" {
@@ -1033,11 +1039,17 @@ func (r *Run) tRun(a map[string]any) (string, error) {
 		}
 		dir = s.Path
 	}
+	if intoTemp.MatchString(cmd) {
+		movedTo.Store(r.Chat, time.Now())
+	}
 	into := ""
 	if p := argStr(a, "dir"); p != "" { // from inside a folder with keys, a plain "cat config" is just as bad
 		into = "cd '" + strings.ReplaceAll(p, "'", "") + "'; "
 	}
 	w, does := weighFor(d, into+cmd)
+	if at, ok := movedTo.Load(r.Chat); ok && does == "" && time.Since(at.(time.Time)) < 24*time.Hour && removes.MatchString(cmd) { // not only scratch files in there anymore
+		w, does = weigh(into+cmd), into+cmd
+	}
 	if ownLock(does) {
 		return "", errors.New("what bots are allowed to do is kept in there, so that's off limits. You can read it with a plain cat. The user changes it in Settings, Permissions")
 	}
@@ -1074,7 +1086,7 @@ func (r *Run) tRun(a map[string]any) (string, error) {
 	if strings.HasPrefix(say, answersIt) {
 		title = "Let it answer this"
 	}
-	detail, err := r.permitAt(title+d.on()+"?", cmd, say, "run"+d.on()+": "+cmd, w, argStr(a, "ok"), true, func() string { return r.project(d, cmd, dir) + "\n" + inside })
+	detail, err := r.permitAt(title+d.on()+"?", cmd, say, "run"+d.on()+": "+cmd, w, argStr(a, "ok"), true, func() string { return r.project(d, cmd, dir) + r.aims(d, does, dir) + "\n" + inside })
 	if err != nil {
 		return "", err
 	}

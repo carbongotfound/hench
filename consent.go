@@ -18,6 +18,11 @@ type worry struct {
 	hard bool // asks with full autonomy too
 }
 
+const couldHarm = "The app says this can change or remove things."
+
+// maybe is for what the words alone don't tell. Then the check looks at it first, with Relaxed too, and a card only comes when it sees harm.
+func (w worry) maybe() bool { return w.why == answersIt || w.why == couldHarm }
+
 // level is how much a bot does before it asks: 0 careful, 1 sends by itself, 2 everything but buying and what's hard. Call with the lock held.
 func level(b *Bot) int {
 	switch b.Access {
@@ -150,21 +155,7 @@ func plainly(does, doing string, win bool) string {
 		case i == 2:
 			add("Can wipe a whole drive.")
 		case s.kind == "delete":
-			names, sure, m := []string{}, true, removes.FindAllStringSubmatch(does, -1)
-			for _, x := range m {
-				n := len(names)
-				for _, a := range args.FindAllString(x[2], -1) {
-					if strings.HasPrefix(a, "-") || strings.Contains(a, ">") {
-						continue
-					}
-					if a = bare(a); strings.ContainsAny(a, "$`") || strings.Contains(a, "{}") {
-						sure = false
-						continue
-					}
-					names = append(names, a)
-				}
-				sure = sure && len(names) > n
-			}
+			names, sure := targets(does, win)
 			switch {
 			case len(names) > 0 && sure:
 				add("Deletes " + some(names, "") + ".")
@@ -192,6 +183,30 @@ func plainly(does, doing string, win bool) string {
 		out = append(out, "\nWhat I'm doing: "+doing)
 	}
 	return strings.Join(out, " ")
+}
+
+// targets lists what a command deletes. Not sure means there's more than it can name.
+func targets(does string, win bool) (names []string, sure bool) {
+	args := argsSh
+	if win {
+		args = argsWin
+	}
+	sure = true
+	for _, x := range removes.FindAllStringSubmatch(does, -1) {
+		n := len(names)
+		for _, a := range args.FindAllString(x[2], -1) {
+			if strings.HasPrefix(a, "-") || strings.Contains(a, ">") {
+				continue
+			}
+			if a = bare(a); strings.ContainsAny(a, "$`") || strings.Contains(a, "{}") {
+				sure = false
+				continue
+			}
+			names = append(names, a)
+		}
+		sure = sure && len(names) > n
+	}
+	return names, sure
 }
 
 // some lists the first few names, each cut from the front, where the least interesting part is.
@@ -235,8 +250,8 @@ func weighApp(tool, args string, destructive, readOnly bool) worry {
 		return worry{"send", "", false}
 	case deletes.MatchString(name):
 		return worry{"delete", "The app can't bring it back.", false}
-	case destructive && !looks && !readOnly && !luaLooks(args): // the app only says that this tool could, not that it does
-		return worry{"danger", "The app says this can change or remove things.", false}
+	case destructive && !looks && !readOnly: // that this tool could, not that it does now
+		return worry{"danger", couldHarm, false}
 	}
 	return worry{}
 }
