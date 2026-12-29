@@ -489,6 +489,8 @@ func (p *shReader) only(name string, args []shWord, fed bool) bool {
 	}
 	line := strings.Join(joined, " ")
 	switch name {
+	case "rm", "rmdir":
+		return scraps(args)
 	case "command", "nice", "timeout", "gtimeout", "egrep", "fgrep", "zgrep", "xargs", "find", "gfind", "fd", "git", "awk", "gawk", "sed", "gsed", "pip3":
 	default:
 		if t := lookers[name]; t != nil {
@@ -623,6 +625,26 @@ func (p *shReader) only(name string, args []shWord, fed bool) bool {
 		}
 	}
 	return script
+}
+
+var (
+	// one thing right in the temp folder, by its name. Not deeper: a link in there could lead anywhere, and rm only removes the link itself.
+	scrap    = regexp.MustCompile(`^(/private)?/tmp/\w[\w.-]*$`)
+	psScraps = regexp.MustCompile(`(?i)^(\s*(-(recurse|force|r|fo|path|literalpath|confirm:\$false)|-(erroraction|ea) (silentlycontinue|ignore|0)|\$env:te?mp\\\w[\w.-]*)(\s|$))+$`)
+)
+
+// scraps says whether rm only takes away scratch files. The system throws those out by itself, so nobody has to be asked.
+func scraps(args []shWord) bool {
+	n := 0
+	for _, a := range args {
+		if a.moves || !strings.HasPrefix(a.s, "-") && (!scrap.MatchString(a.s) || strings.Contains(a.s, "/tmp/tmux-")) { // tmux keeps its open sessions there
+			return false
+		}
+		if !strings.HasPrefix(a.s, "-") {
+			n++
+		}
+	}
+	return n > 0
 }
 
 // wraps is for a program that starts another one.
@@ -861,6 +883,13 @@ func psLooks(s string, said []string) (looks, set, reads bool) {
 			set = true
 		case psNames[name]:
 			if name == "hostname" && rest != "" {
+				return false, set, reads
+			}
+		case name == "remove-item" || name == "rm" || name == "ri" || name == "del" || name == "rd" || name == "rmdir":
+			for _, q := range quoted {
+				rest = strings.Replace(rest, inQuotes, q, 1)
+			}
+			if !psScraps.MatchString(rest) {
 				return false, set, reads
 			}
 		case name == "git" || name == "gh" || name == "npm" || name == "pip" || name == "docker" || name == "rg":

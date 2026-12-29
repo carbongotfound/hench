@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -638,7 +639,30 @@ func TestOwnInstructions(t *testing.T) {
 	}
 }
 
-// A bot stays with a slow job: it hears when it's done, and a message from the user gets through at once.
+// A bot looks at a picture file by reading it, without opening it on the screen.
+func TestReadsPictures(t *testing.T) {
+	_, b := setup(t, func(int, string) (string, [][2]string) { return "x", nil })
+	r, dir := newRun(b.ID, b.ID, "chat"), t.TempDir()
+	var buf bytes.Buffer
+	png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 3000, 1000)))
+	os.WriteFile(filepath.Join(dir, "a.PNG"), buf.Bytes(), 0644)
+	os.WriteFile(filepath.Join(dir, "b.png"), []byte("<html>no"), 0644)
+	if out, err := r.tRead(map[string]any{"path": filepath.Join(dir, "a.PNG")}); err != nil {
+		t.Fatal(out, err)
+	}
+	p := r.taken()
+	if len(p) != 1 || p[0].Mime != "image/jpeg" {
+		t.Fatal(len(p))
+	}
+	raw, _ := base64.StdEncoding.DecodeString(p[0].B64)
+	if c, _, err := image.DecodeConfig(bytes.NewReader(raw)); err != nil || c.Width != imageSide {
+		t.Fatal(c, err)
+	}
+	if _, err := r.tRead(map[string]any{"path": filepath.Join(dir, "b.png")}); err == nil || len(r.taken()) != 0 {
+		t.Fatal("took a page for a picture")
+	}
+}
+
 // A question while a command runs gets its answer right away. The command isn't stopped, and its result still comes.
 func TestAsksWhileACommandRuns(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -690,6 +714,7 @@ func TestAsksWhileACommandRuns(t *testing.T) {
 	}
 }
 
+// A bot stays with a slow job: it hears when it's done, and a message from the user gets through at once.
 func TestWait(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses sh")
@@ -736,7 +761,7 @@ func TestWait(t *testing.T) {
 		t.Error("it didn't hear that it finished")
 	}
 	r := newRun(b.ID, b.ID, "chat")
-	for _, bad := range []string{"rm -rf /tmp/x; echo done", "nosuchcommand --now", "git push origin main"} {
+	for _, bad := range []string{"rm -rf ~/x; echo done", "nosuchcommand --now", "git push origin main"} {
 		if out, err := r.tWait(map[string]any{"check": bad, "seconds": "3"}); err == nil {
 			t.Error("took", bad, out)
 		}

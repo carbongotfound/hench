@@ -46,6 +46,12 @@ func TestOnlyLooking(t *testing.T) {
 		`Select-String -Path *.ps1 -Pattern "Remove-Item" | Select-Object -First 10`, `Get-Content build.ps1 | Select-String 'iex'`, `git log --oneline -5`, `Write-Output "run: del a.txt"`, `foreach ($f in Get-ChildItem *.ps1) { "$($f.Name): $((Get-Content $f).Count)" }; echo 'rm x'`,
 		`if (Test-Path .\out) { Get-ChildItem .\out | Measure-Object -Property Length -Sum } else { "nothing, run rm first" }`, `git commit -m "drop os.remove( calls"`, `Get-ChildItem C:\Users\a\AppData\Roaming\Hench\files | ForEach-Object { $_.Name.ToUpper() }`)
 
+	// ---- scratch files: the ones a bot leaves in the temp folder, and nothing that only looks like it ----
+	try(false, "", "rm -rf /tmp/tdsqa /tmp/tdslog.txt", `tmux kill-session -t tds-edit; rm -rf /tmp/tdsqa "/tmp/tdslog.txt"; printf 'ok'`, "rm -f /private/tmp/a.png && ls", "ls | xargs -n1 echo; rmdir /tmp/x")
+	try(false, "delete", "rm -rf /tmp", "rm -rf /tmp/", "rm -rf /tmp/*", "rm -rf /tmp/../Users", "rm -rf /tmp/x/..", "rm -rf /tmp/link/Documents", "rm -rf /tmp/x/", "rm -rf /tmp/x ~/Movies", `rm -rf "/tmp/$X"`, "rm -rf /tmp/{a,../b}", "rm -rf /tmp/tmux-501", "cd /tmp; rm -rf x", "rm -rf /tmpx/a", "sudo rm -rf /tmp/x", "ls /tmp | xargs rm -rf")
+	try(true, "", `Remove-Item -Recurse -Force "$env:TEMP\qa"`, `del $env:TEMP\a.txt; Get-Date`)
+	try(true, "delete", `Remove-Item -Recurse "$env:TEMP"`, `Remove-Item "$env:TEMP\*"`, `Remove-Item "$env:TEMP\..\x"`, `Remove-Item $env:TEMP\a, C:\Users\a`, `Remove-Item "$env:TEMP\a" C:\b`, `Remove-Item $env:TEMP\a\b`, `Remove-Item "$env:TEMP\a" -Include *`)
+
 	// ---- still asks: contents of what's private ----
 	try(false, "danger", `cd ~/.ssh && cat config`, `cd ~/.ssh && grep -r KEY`, `grep -r KEY ~/.aws`, `find ~/.ssh -name 'id*' -exec cat {} +`, `find ~/.ssh -type f | xargs head -5`,
 		`D="$HOME/.aws"; tail -5 "$D/credentials"`, `for f in ~/.ssh/*; do cat "$f"; done`, `cat < ~/.ssh/id_rsa`, `echo "$(cat ~/.ssh/id_rsa)"`, `echo "$(<~/.ssh/id_rsa)"`, `base64 ~/.ssh/id_rsa`, `ls ~/.ssh | while read f; do head -1 ~/.ssh/$f; done`, `diff <(cat ~/.aws/credentials) /dev/null`, `xxd ~/.ssh/id_rsa | head`,

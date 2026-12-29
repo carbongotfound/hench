@@ -14,7 +14,7 @@ def plan(body):
     if 'allow or block?' in l: return ('BLOCK That\'s your thesis and nothing brings it back. Move it to the Trash instead.' if 'thesis' in l else 'ALLOW'),[]
     if 'where is the kit' in l: open('/tmp/hench e2e kit.md','w').write('hi'); return 'Changes are in the [upload kit](</tmp/hench e2e kit.md>). The [old one](</tmp/gone away.md>) is gone, and [this](<https://example.com/a>) is the page.',[]
     if 'make some room' in l:
-        if not done: return 'Checking what takes the most space.',[('run',{'doing':'Deleting old folders','cmd':'rm -rf /tmp/hench-e2e-thesis'})]
+        if not done: return 'Checking what takes the most space.',[('run',{'doing':'Deleting old folders','cmd':'rm -rf /tmp/hench-e2e/thesis'})]
         return "**Freed up `4.1 GB`.** Caches and old installers are gone.\n\nI left `thesis` alone. It's big, but nothing brings it back once it's gone. Want it deleted? Just say so.",[]
     if 'updated summary' in l: return 'They talked about keyboards.',[]
     if 'You are Snoop' in sysm and 'find' in l and not done: return 'Checked two shops. Board A is $39, Board B is $45.',[]
@@ -33,6 +33,7 @@ def plan(body):
         if 'just said' in said: return 'About halfway. I\'ll tell you when it\'s done.',[w]
         if 'finished.' not in said: return '',[w]
         return "**It's up.** The link works for `3 days`: https://example.com/d/holiday-video",[]
+    if 'horror version' in l: return "**Here it is:** https://example.com/d/72abc#Key42 or [the page](https://example.com/page)",[]
     if 'notes on my macbook' in l: # a Mac that doesn't let Hench in yet
         if done<2: return ('Opening Notes on your MacBook Air.' if not done else ''),[('screen',[{'doing':'Opening Notes','do':'open','at':'Notes','on':'MacBook Air'},{'doing':'Checking it worked','do':'see','at':'Notes','on':'MacBook Air','show':True}][done])]
         return '**The shopping list is in Notes on your MacBook Air.** Milk, eggs and coffee.',[]
@@ -45,7 +46,7 @@ def plan(body):
         return 'Sent it.',[]
     if 'tidy' in l:
         if not done: return "Looking at what's in there first.",[('run',{'cmd':'ls -la /tmp | head -5'})]
-        if done==1: return '',[('run',{'cmd':'rm -r /tmp/hench-e2e-junk'})]
+        if done==1: return '',[('run',{'cmd':'rm -r /tmp/hench-e2e/junk'})]
         return 'Done. 1 folder gone, nothing else touched.',[]
     if 'keep the game going' in l: return one("It's waiting for a yes.",('run',{'doing':'Answering the game session','cmd':'tmux -L hench-e2e send-keys -t game 1 Enter'}),'Answered it.')
     if 'mail sara' in l: return one('Wrote it. Here it is before it goes out.',('app',{'tool':'Gmail/send_email','args':{'to':'sara@example.com','subject':'Friday meeting','body':'Hi Sara,\n\nCan we move Friday to 3 pm? The room is free then.\n\nSam'},**({'ok':'and send it'} if 'and send it' in l else {})}),'Sent to Sara.')

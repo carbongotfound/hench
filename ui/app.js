@@ -846,7 +846,21 @@ addEventListener('keydown', e => {
 // where you've been, for Ctrl+[ and Ctrl+]
 const back = d => { const id = trail[spot + d]; if (bot(id)) { spot += d; show(id, null, true) } }
 addEventListener('keydown', e => { if (e.key === 'Escape' && st.page && !document.querySelector('dialog[open]')) openPage('') })
-addEventListener('contextmenu', e => { if (!e.target.closest('input, textarea, .bub, pre, a, iframe')) e.preventDefault() })
+addEventListener('contextmenu', e => {
+  if (e.defaultPrevented) return
+  const pop = (...items) => { e.preventDefault(); menu(e.clientX, e.clientY, items) }
+  const url = e.target.closest('a[href^="http"], a[href^="mailto:"]')?.getAttribute('href'), box = e.target.closest('input, textarea'), text = String(getSelection())
+  if (url) return pop(['out', 'Open', () => api('open', { text: url })], ['link', 'Copy link', () => copy(url.replace(/^mailto:/, ''))])
+  if (!e.target.closest('input, textarea, .bub, pre, a, iframe')) return e.preventDefault()
+  if (!window.henchWin || window.henchMac) return // only the Windows window has no menu of its own
+  const edit = what => () => { box.focus(); document.execCommand(what) }, some = box && box.selectionStart !== box.selectionEnd && box.type !== 'password'
+  if (box) pop(some && ['x', 'Cut', edit('cut')], some && ['copy', 'Copy', edit('copy')], ['page', 'Paste', async () => {
+    const t = await navigator.clipboard.readText()
+    box.focus()
+    t ? document.execCommand('insertText', false, t) : note('No text to paste. For a picture press Ctrl+V.')
+  }])
+  else if (text) pop(['copy', 'Copy', () => copy(text)])
+})
 addEventListener('hashchange', () => { const id = location.hash.slice(1); if (bot(id)) show(id); history.replaceState(null, '', '/') })
 
 // In the Windows app the page draws its own title bar. The real one goes away only after this has loaded, so a failure leaves a normal window.

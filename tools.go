@@ -2,12 +2,14 @@ package main
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"mime"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -72,7 +74,7 @@ func init() {
 	tools = []Tool{
 		{"run", "Run a PowerShell command on the user's PC.", "cmd:str!; dir:str; seconds:int time limit, default 120; ok:str the user's exact words, if they already told you to send or buy this", (*Run).tRun},
 		{"wait", "Wait for something slow: an upload, download, render or install. Costs nothing.", "check:str a command that only looks, run again and again, printing done once it's finished; seconds:int up to 240, then call it again; dir:str", (*Run).tWait},
-		{"read", "Read a file (text, code, pdf, docx, xlsx, pptx) or list a folder.", "path:str!; from:int character offset", (*Run).tRead},
+		{"read", "Read a file (text, code, pdf, docx, xlsx, pptx, picture) or list a folder.", "path:str!; from:int character offset", (*Run).tRead},
 		{"write", "Create or replace a file. Relative paths go in your folder.", "path:str!; text:str!", (*Run).tWrite},
 		{"edit", "Replace one exact snippet in a file.", "path:str!; old:str!; new:str!", (*Run).tEdit},
 		{"find", "Search a folder by file name, or inside files with text=true.", "q:str!; dir:str; text:bool", (*Run).tFind},
@@ -859,8 +861,39 @@ func (r *Run) tRead(a map[string]any) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if !s.Dir && s.There && picture.MatchString(s.Path) {
+		return r.see(d, s.Path)
+	}
 	from, _ := strconv.Atoi(argStr(a, "from"))
 	return r.at(d, Job{Op: "read", Path: s.Path, From: from})
+}
+
+var picture = regexp.MustCompile(`(?i)\.(jpe?g|png|gif|webp)$`)
+
+// see hands the bot a picture to look at, or it opens every one in an app on the screen and takes a photo of that.
+func (r *Run) see(d *Device, path string) (string, error) {
+	file, err := path, error(nil)
+	if d != nil {
+		if file, err = d.pull(r.ctx, path, os.TempDir()); err != nil {
+			return "", err
+		}
+		defer os.Remove(file)
+	}
+	if i, err := os.Stat(file); err != nil || i.Size() > 30<<20 {
+		return "", errors.Join(err, errors.New("that picture can't be opened, or it's over 30 MB"))
+	}
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return "", err
+	}
+	mt := http.DetectContentType(raw)
+	if raw, mt = shrink(raw, mt); !strings.HasPrefix(mt, "image/") || len(raw) > 4<<20 {
+		return "", errors.New("that isn't a picture I can look at, or it's too big. Make a smaller jpg of it first")
+	}
+	r.mu.Lock()
+	r.pics = append(r.pics, Img{mt, base64.StdEncoding.EncodeToString(raw)})
+	r.mu.Unlock()
+	return "Here it is.", nil
 }
 
 func size(n int64) string {
