@@ -1,11 +1,19 @@
 // What's new, told by the crew. Add a version only when people would notice the change: most updates say nothing.
 // Newest first. Each line is [who from CREW says it, what].
-import { $, btn, dialog } from './lib.js'
+import { $, api, btn, dialog, REPO } from './lib.js'
+import { st } from './app.js'
 import { avatar, move } from './avatar.js'
 import { hill, snow } from './scene.js'
 import { CREW } from './crew.js'
 
 export const NEWS = [
+  ['0.2.0', [
+    [0, "Ask us something while we're busy. You get your answer right away and the job keeps going."],
+    [4, 'Tired of saying yes? Settings, Permissions. On Full we just do it, and only ask before the scary stuff, like buying.'],
+    [1, 'You can watch us use your screen now. Click the picture to make it bigger, or press Esc twice there to stop us.'],
+    [2, 'When a site wants a login, you type the password and we never see it. Pictures, videos and PDFs open right in here too.'],
+    [6, 'Bring what another AI knows about you. Settings, Bot, and no more explaining yourself from scratch.'],
+  ]],
   ['0.1.0', [
     [0, 'It snowed on the hill. Nobody shovelled.'],
     [7, "We make little sounds now, when we're done or need you. Too much? Settings, General."],
@@ -22,11 +30,13 @@ export function due(version, seen, last, now = Date.now(), all = NEWS) {
   if (now - last < PAUSE) return []
   return all.filter(([v]) => older(seen, v) && !older(version, v)).flatMap(([, lines]) => lines).slice(0, 5)
 }
-export function tellNews(lines = NEWS[0][1]) {
+export function tellNews(lines = NEWS[0][1], version = NEWS[0][0]) {
   const who = [...new Set(lines.map(l => l[0]))], faces = who.map(i => avatar(CREW[i].avatar)), top = $('div', { cls: 'newstop' }, snow(), faces)
-  const d = dialog('news', top, $('div', { cls: 'pad' }, $('h2', {}, "What's new"),
+  const d = dialog('news', top, $('div', { cls: 'pad' }, $('h2', {}, "What's new", $('small', {}, version)),
     lines.map(([i, text]) => $('div', { cls: 'said' }, avatar(CREW[i].avatar), $('p', {}, $('b', {}, CREW[i].name), text))),
-    $('div', { cls: 'end' }, btn("Don't show these", () => { localStorage.noNews = '1'; d.close() }, 'quiet'), btn('Nice', () => d.close(), 'go'))))
+    $('div', { cls: 'end' }, // a beta has no page of its own that everyone can open
+      btn('Check out the full changelog', () => api('open', { text: REPO + '/releases' + (st.version.includes('-') ? '' : '/tag/v' + version) }), 'quiet'),
+      btn("Don't show these", () => { localStorage.noNews = '1'; d.close() }, 'quiet'), btn('Nice', () => d.close(), 'go'))))
   hill(top, 30)
   setTimeout(() => faces.forEach(f => move(f, 'wave')), 350)
 }
@@ -37,5 +47,5 @@ export function afterUpdate(version, isNew) {
   if (!isNew && !lines.length && !localStorage.noNews) return // keep it for later
   localStorage.newsSeen = version
   if (lines.length || isNew) localStorage.newsAt = Date.now()
-  if (lines.length) tellNews(lines)
+  if (lines.length) tellNews(lines, version)
 }

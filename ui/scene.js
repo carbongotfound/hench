@@ -29,7 +29,7 @@ function draw(e, ground) {
   })
   if (day) { for (let i = 0; i < 4; i++) stamp(CLOUD, W * (.2 + i * .235), G * (.1 + chance(i + 3) * .2), '#fff'); stamp(SUN, W * .56, G * .16, '#ffe27a') } else {
     for (let i = 0; i < W * Math.min(big, 2) / 5; i++) px(chance(i) * W, chance(i + 500) * G * (big > 1.5 ? .34 : .62), chance(i + 900) > .75 ? '#fff' : '#7d8fd0')
-    stamp(MOON, W * .66, G * .2, '#f6efcf')
+    stamp(MOON, W * (W < 160 ? .5 : .66), G * .2, '#f6efcf')
   }
   const thin = WINTER ? 2 : 4 // snow stays above the names
   const near = x => G - ridge(x, 19, 2.4, 4, 2) * big

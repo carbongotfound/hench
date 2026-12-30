@@ -66,7 +66,10 @@ try:
     r=g.evaluate('''async()=>{const {due}=await import('/news.js'),D=864e5,all=[['3.0.0',[[0,'c']]],['2.9.0',[[0,'b']]],['2.8.0',[[0,'a']]]],f=(v,seen,ago)=>due(v,seen,Date.now()-ago*D,Date.now(),all).map(l=>l[1]).join('');
       return [f('2.9.0','2.8.0',9),f('2.9.0','2.8.0',1),f('3.0.0','2.8.0',9),f('2.9.5','2.9.0',9),f('2.10.0','2.9.0',9)]}''')
     ok(r==['b','','cb','',''],'news: only what is new, not days in a row, held back news comes along later %s'%r)
-    g.evaluate("localStorage.removeItem('newsSeen');localStorage.removeItem('newsAt')"); g.reload(); g.wait_for_selector('.news'); g.wait_for_timeout(700); g.screenshot(path=O+'/news.png'); ok(g.locator('.news .said').count()>0,'an update tells its news'); g.click('.news >> text=Nice'); g.reload(); g.wait_for_selector('.tile'); g.wait_for_timeout(1500); ok(g.locator('.news').count()==0,'once')
+    g.evaluate("localStorage.removeItem('newsSeen');localStorage.removeItem('newsAt')"); g.reload(); g.wait_for_selector('.news'); g.wait_for_timeout(700); g.screenshot(path=O+'/news.png'); ok(g.locator('.news .said').count()>0,'an update tells its news')
+    went=[]; g.route('**/api/open',lambda q:(went.append(q.request.post_data_json['text']),q.fulfill(json={}))); g.evaluate("import('/app.js').then(l=>{window.was=l.st.version;l.st.version='9.9.9'})"); shown=g.inner_text('.news h2 small'); g.click('.news >> text=Check out the full changelog'); g.wait_for_timeout(200)
+    g.evaluate("import('/app.js').then(l=>{l.st.version='9.9.9-beta.1'})"); g.click('.news >> text=Check out the full changelog'); g.wait_for_timeout(200); g.evaluate("import('/app.js').then(l=>{l.st.version=window.was})"); g.unroute('**/api/open')
+    ok(re.fullmatch(r'[\d.]+(-beta\.\d+)?',shown) and went==['https://github.com/carbongotfound/hench/releases/tag/v'+shown,'https://github.com/carbongotfound/hench/releases'],f'the changelog opens the release of the version it shows {shown} {went}'); g.click('.news >> text=Nice'); g.reload(); g.wait_for_selector('.tile'); g.wait_for_timeout(1500); ok(g.locator('.news').count()==0,'once')
     b.close()
 finally: app.terminate(); llm.terminate()
 print('FAILED:',bad)
