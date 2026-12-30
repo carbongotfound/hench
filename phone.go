@@ -445,6 +445,7 @@ var b64 = base64.RawURLEncoding
 
 // pushKey is what Apple and Google know this Hench by. Made once.
 func pushKey() (*ecdsa.PrivateKey, string, error) {
+	seal("x") // the first one asks the keychain, and nothing should wait for that with the lock held
 	S.Lock()
 	defer S.Unlock()
 	if raw, err := b64.DecodeString(unseal(S.Cfg.PushKey)); err == nil && len(raw) == 32 {

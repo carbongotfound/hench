@@ -41,7 +41,8 @@ class Road:
             except Exception: pass
         s.live=[]
 road=Road()
-llm=subprocess.Popen([sys.executable,HERE+'/llm.py']); app=subprocess.Popen([os.environ.get('HENCH','/tmp/hench')]+['--serve','--hidden']*(sys.platform=='darwin'),env={**os.environ,'HENCH_DATA':D+'/data','HOME':D,'HENCH_TAILSCALE':D+'/tailscale','HENCH_OPENED':D+'/opened'},stdout=subprocess.PIPE,text=True); url=re.search(r'http\S+',app.stdout.readline())[0]
+llm=subprocess.Popen([sys.executable,HERE+'/llm.py']); app=subprocess.Popen([os.environ.get('HENCH','/tmp/hench')]+['--serve','--hidden']*(sys.platform=='darwin'),env={**os.environ,'HENCH_DATA':D+'/data',**({} if sys.platform=='darwin' else {'HOME':D}), # without its own home a Mac has no keychain, and asks for one
+    'HENCH_TAILSCALE':D+'/tailscale','HENCH_OPENED':D+'/opened'},stdout=subprocess.PIPE,text=True); url=re.search(r'http\S+',app.stdout.readline())[0]
 threading.Thread(target=lambda:[0 for _ in app.stdout],daemon=True).start()
 # Everything you can press has to be on the screen, or in something that scrolls to it, and big enough for a thumb.
 FITS="""()=>{const top=document.querySelector('dialog[open]:last-of-type')||document.body,out=[]
@@ -129,5 +130,9 @@ try:
     # removed on the computer
     pc.click('.who-am-i'); pc.click('[aria-label="Remove iPhone"]'); pc.click('dialog >> text="Remove"'); g.wait_for_selector('.door',timeout=12000); ok(True,'removed: it stands outside again'); g.wait_for_timeout(500); S(g,'outside'); pc.screenshot(path=O+'/99-after.png')
     b.close()
+except Exception:
+    try: print('THE PHONE SHOWS',g.url,repr(g.inner_text('body')[:600]))
+    except Exception: pass
+    raise
 finally: app.terminate(); llm.terminate()
 print('FAILED:',bad)
