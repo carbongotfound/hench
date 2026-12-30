@@ -22,6 +22,8 @@ func TestScreenRules(t *testing.T) {
 	for _, x := range []struct{ role, name, want string }{
 		{"button", "Send", "send"}, {"button", "Post", "send"}, {"button", "Place order", "buy"}, {"button", "Place your order", "buy"}, {"link", "Checkout", "buy"}, {"menuitem", "Delete", "delete"}, {"button", "Don’t Save", "delete"}, {"button", "إرسال", "send"},
 		{"button", "Save", ""}, {"button", "Sender", ""}, {"textfield", "Send to", ""}, {"edit", "Send a message", ""}, {"button", "Reply", ""}, {"statictext", "Delete", ""}, {"button", "Post Malone and friends live in concert this summer", ""}, {"button", "Payment history", ""},
+		{"button", "1 video, 1 subscribe", ""}, {"listitem", "1 video, 1 playlist, 1 subscribe", ""}, {"menuitem", "Subscribe", ""}, {"link", "Check out our new video", ""}, {"link", "How to pay", ""}, {"radio", "Pay with card", ""}, {"radiobutton", "Buy it now", ""},
+		{"button", "Subscribe", "buy"}, {"button", "Subscribe now", "buy"}, {"button", "$5 Buy", "buy"}, {"button", "5 Subscribe", "buy"}, {"button", "KD 9,5 Subscribe", "buy"}, {"button", "1 item, pay now", "buy"}, {"button", "1 video, 1 subscribe, pay $5", "buy"}, {"button", "Check out", "buy"}, {"button", "Check out as guest", "buy"}, {"button", "Check out my cart", "buy"}, {"button", "Check out the cart and pay", "buy"}, {"menuitem", "Buy now", "buy"}, {"button", "Confirm and pay", "buy"}, {"button", "Shop Pay", "buy"},
 	} {
 		if got := wouldDo(x.role, x.name); got != x.want {
 			t.Errorf("%s %q: got %q, want %q", x.role, x.name, got, x.want)

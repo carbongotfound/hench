@@ -137,7 +137,11 @@ var (
 	screenMu sync.Mutex // one pair of hands per computer
 	lastAct  time.Time
 
-	paysFor  = regexp.MustCompile(`(?i)\b(pay|buy|purchase|check ?out|(place|confirm|submit) (your )?order|order now|subscribe|donate|transfer|book now)\b|شراء|ادفع|دفع`)
+	paysFor = regexp.MustCompile(`(?i)\b(pay|buy|purchase|check ?out|(place|confirm|submit) (your )?order|order now|subscribe|donate|transfer|book now)\b|شراء|ادفع|دفع`)
+	// names that only talk about it: "1 video, 1 subscribe" counts what's in a template, "Check out our blog" is no till. An amount in
+	// front ("$5 Buy", "5 Subscribe") doesn't count as that, those buttons do charge.
+	onlySays = regexp.MustCompile(`(?i), \d{1,2} subscribes?\b|\bhow to (pay|buy|purchase|subscribe|donate|transfer)\b|\bcheck out (our|this|these|what|how|more)\b`)
+	chooses  = regexp.MustCompile(`^(radio|radiobutton|checkbox|tab)$`) // choosing how to pay isn't paying
 	goesOut  = regexp.MustCompile(`(?i)\b(send|post|publish|submit|tweet)\b|إرسال|ارسال|نشر`)
 	gone4ev  = regexp.MustCompile(`(?i)\b(delete|erase|uninstall|discard|empty (the )?(trash|recycle bin|bin)|don.?t save)\b|حذف`)
 	labelled = regexp.MustCompile(`(?i)text|edit|document|field|area|window|image|pane|group`) // these have names that aren't what pressing them does
@@ -150,8 +154,12 @@ func wouldDo(role, name string) string {
 	if labelled.MatchString(role) || utf8.RuneCountInString(name) > 40 {
 		return ""
 	}
+	costs := onlySays.ReplaceAllString(name, "")
+	if role == "menuitem" && strings.EqualFold(strings.TrimSpace(name), "subscribe") { // a menu adds or opens that, what charges is a button after it
+		costs = ""
+	}
 	switch {
-	case paysFor.MatchString(name):
+	case paysFor.MatchString(costs) && !chooses.MatchString(role):
 		return "buy"
 	case gone4ev.MatchString(name):
 		return "delete"
