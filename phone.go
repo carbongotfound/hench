@@ -231,6 +231,9 @@ func phoneAction(v in) (any, error) {
 		S.Lock()
 		S.Cfg.Phones = slices.DeleteFunc(S.Cfg.Phones, func(p Phone) bool { return p.ID == v.ID })
 		none := len(S.Cfg.Phones) == 0
+		if none {
+			S.Cfg.PushKey = ""
+		}
 		S.save("config")
 		S.Unlock()
 		hub.kick(phoneDev + v.ID)
@@ -415,11 +418,11 @@ func phoneSide(app http.Handler) http.Handler {
 				http.Error(w, "no", http.StatusForbidden)
 				return
 			}
-			_, pub, err := pushKey()
+			_, pub, _ := pushKey() // without one everything but notifications works
 			S.Lock()
 			h := map[string]any{"phone": true, "name": p.Name, "kind": "phone", "os": "phone", "version": version, "host": S.Cfg.Name, "hostVersion": version, "follows": true, "bots": len(S.Bots), "push": p.Push != nil, "pushKey": pub}
 			S.Unlock()
-			reply(w)(h, err)
+			reply(w)(h, nil)
 			return
 		case "/api/events":
 			if time.Since(time.UnixMilli(p.Seen)) > time.Minute {
@@ -449,6 +452,9 @@ func pushKey() (*ecdsa.PrivateKey, string, error) {
 			pub, err := k.PublicKey.Bytes()
 			return k, b64.EncodeToString(pub), err
 		}
+	}
+	if S.Cfg.PushKey != "" { // a keychain that's locked for a moment is no reason to make every phone ask again
+		return nil, "", errors.New("couldn't open the key for notifications on this computer")
 	}
 	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {

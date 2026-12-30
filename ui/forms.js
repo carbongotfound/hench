@@ -439,7 +439,7 @@ const TABS = {
       ln('When a bot needs you', 'A question, or something to say yes to', sw('Sound when a bot needs you', !localStorage.noAskSound, on => { local('noAskSound', !on); if (on) play('ask') })))),
     st.here.phone && gr('This phone', null, bx(
       canRing() ? ln('Notifications here', rings() ? "Also with the phone locked, unless you're at a computer with Hench open" : 'So you hear from us with the phone locked', sw('Notifications here', rings(), async on => { on ? await ringOn() : await ringOff(); re() }))
-        : ln('Notifications here', 'Only from the icon on your home screen. In your browser: Share, Add to Home Screen'),
+        : ln('Notifications here', !st.here.pushKey ? `${host().name} couldn't open its key for them. Start Hench there again.` : 'Only from the icon on your home screen. In your browser: Share, Add to Home Screen'),
       rings() && ln('Try it', 'Press it, then lock your phone. It comes after five seconds.', btn('Send one', () => { note('Lock it now'); return api('phone', { do: 'test', n: 5 }) })))),
     gr('System', null, bx(
       ln('Notifications', (st.here.phone ? 'On all your devices. ' : '') + "When a bot finishes or needs you, unless you're looking at that chat", sw('Notifications', st.config.notify, v => cfg({ notify: v }))),

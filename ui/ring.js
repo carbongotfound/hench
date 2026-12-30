@@ -2,7 +2,7 @@
 import { api } from './lib.js'
 import { st } from './app.js'
 
-export const canRing = () => !!st.here.phone && 'PushManager' in window && 'Notification' in window && 'serviceWorker' in navigator
+export const canRing = () => !!st.here.phone && !!st.here.pushKey && 'PushManager' in window && 'Notification' in window && 'serviceWorker' in navigator
 export const rings = () => canRing() && Notification.permission === 'granted' && st.here.push
 const key = s => Uint8Array.from(atob(s.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0))
 export async function ringOn() {
