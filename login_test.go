@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -56,19 +57,21 @@ func TestRealScreenLogin(t *testing.T) {
 		t.Skip("needs a real screen")
 	}
 	var mu sync.Mutex
-	got := map[string]string{}
+	got, last := map[string]string{}, map[string]int{}
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	port := l.Addr().(*net.TCPAddr).Port
-	const js = `<script>addEventListener('input',e=>fetch('/got?k='+e.target.id+'&v='+encodeURIComponent(e.target.value)))</script>`
+	const js = `<script>let n=0;addEventListener('input',e=>fetch('/got?n='+(++n)+'&k='+e.target.id+'&v='+encodeURIComponent(e.target.value)))</script>`
 	go http.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		switch r.URL.Path {
 		case "/got":
 			mu.Lock()
-			got[r.FormValue("k")] = r.FormValue("v")
+			if n, _ := strconv.Atoi(r.FormValue("n")); n > last[r.FormValue("k")] { // one per letter, and they can overtake each other
+				got[r.FormValue("k")], last[r.FormValue("k")] = r.FormValue("v"), n
+			}
 			mu.Unlock()
 		case "/frame":
 			fmt.Fprint(w, `<!doctype html><title>Frame</title><input id=framed type=password aria-label="Framed secret">`+js)
@@ -103,6 +106,7 @@ func TestRealScreenLogin(t *testing.T) {
 			defer stop()
 			mu.Lock()
 			clear(got)
+			clear(last)
 			mu.Unlock()
 			c := exec.Command(x.cmd[0], x.cmd[1:]...)
 			if err := c.Start(); err != nil {
@@ -145,6 +149,7 @@ func TestRealScreenLogin(t *testing.T) {
 			}
 			has := func(id, want string) {
 				t.Helper()
+				time.Sleep(300 * time.Millisecond) // the last letter may still be on its way
 				mu.Lock()
 				defer mu.Unlock()
 				if got[id] != want {
