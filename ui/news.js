@@ -12,7 +12,7 @@ export const NEWS = [
     [4, 'Tired of saying yes? Settings, Permissions. On Full we just do it, and only ask before the scary stuff, like buying.'],
     [1, 'You can watch us use your screen now. Click the picture to make it bigger, or press Esc twice there to stop us.'],
     [2, 'When a site wants a login, you type the password and we never see it. Pictures, videos and PDFs open right in here too.'],
-    [6, 'Bring what another AI knows about you. Settings, Bot, and no more explaining yourself from scratch.'],
+    [6, 'Got a bot in another AI? Bring its memory to just one of us, rules and all. Bot settings, Knows.'],
   ]],
   ['0.1.0', [
     [0, 'It snowed on the hill. Nobody shovelled.'],

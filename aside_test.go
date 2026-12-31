@@ -183,3 +183,49 @@ l=text(sys.stdin.readline()); out(type='system',subtype='status',status='request
 		t.Fatal(res.Text, res.Usage, err)
 	}
 }
+
+// "this is second", as a reply to a message with only a file in it. The bot has to hear which one, busy or not, or it takes it for nothing.
+func TestHearsWhatYouReplyTo(t *testing.T) {
+	heard := make(chan string, 9)
+	f, b := setup(t, func(n int, body string) (string, [][2]string) {
+		if !strings.Contains(body, "this is") {
+			return "On it.", [][2]string{{"run", `{"doing":"Rendering","cmd":"sleep 2; echo RENDERED"}`}}
+		}
+		heard <- "job: " + body
+		return "Got it.", nil
+	})
+	f.side = func(body string) string { heard <- "aside: " + body; return "PASS" }
+	next := func(who string) {
+		t.Helper()
+		for late := time.After(9 * time.Second); ; {
+			select {
+			case s := <-heard:
+				if !strings.HasPrefix(s, who) {
+					continue
+				}
+				if !strings.Contains(s, "[replying to your message: ") || !strings.Contains(s, "launch_v3.mp4") {
+					t.Fatal(who + " doesn't know what it's about: " + clip(s, 4000))
+				}
+				return
+			case <-late:
+				t.Fatal(who + " never heard it: " + texts(b.ID))
+			}
+		}
+	}
+	v3 := S.post(b.ID, Msg{From: b.ID, Files: []File{{Name: "launch_v3.mp4", Path: "/x/launch_v3.mp4"}}})
+	userSent(b.ID, "this is first", nil, v3.ID, "")
+	next("job: ")
+	for end := time.Now().Add(9 * time.Second); len(liveRuns()) > 0 && time.Now().Before(end); {
+		time.Sleep(20 * time.Millisecond)
+	}
+	S.Lock()
+	addBot(&Bot{Name: "Bolt", Role: "Helper"})
+	b = S.Bots[len(S.Bots)-1]
+	S.Unlock()
+	v3 = S.post(b.ID, Msg{From: b.ID, Files: []File{{Name: "launch_v3.mp4", Path: "/x/launch_v3.mp4"}}})
+	userSent(b.ID, "combine them", nil, "", "")
+	time.Sleep(400 * time.Millisecond)
+	userSent(b.ID, "this is second", nil, v3.ID, "")
+	next("aside: ")
+	next("job: ")
+}

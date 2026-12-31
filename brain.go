@@ -250,21 +250,45 @@ func sent(chat, text string, files []File, reply, via string, card bool) (Msg, e
 	}
 	go func() {
 		for _, id := range targets {
+			S.Lock()
+			said := quoted(chat, id, reply) + text
+			S.Unlock()
+			for _, f := range m.Files {
+				said += "\n[file: " + f.Path + "]"
+			}
 			runMu.Lock()
 			r := runs[chat+"|"+id]
 			runMu.Unlock()
 			if r != nil && !open && !card && !r.quits() { // with a card open it's most likely the answer to that
-				said := text
-				for _, f := range m.Files {
-					said += "\n[file: " + f.Path + "]"
-				}
 				go r.answerAside(said)
 				continue
 			}
-			talk(chat, id, text, 0)
+			talk(chat, id, said, 0)
 		}
 	}()
 	return m, nil
+}
+
+// quoted says which message the user replied to, for bot. Call it with the lock held.
+func quoted(chat, bot, reply string) string {
+	q := S.log(chat).idx[reply]
+	if q == nil {
+		return ""
+	}
+	text := clip(q.Text, 300)
+	if q.Card != nil && text == "" {
+		text = clip(q.Card.Title, 300)
+	}
+	for _, f := range q.Files { // often all there is
+		text += " [file: " + f.Path + "]"
+	}
+	whose := "their own message"
+	if q.From == bot {
+		whose = "your message"
+	} else if o := S.bot(q.From); o != nil {
+		whose = o.Name + "'s message"
+	}
+	return "[replying to " + whose + ": " + strings.TrimSpace(text) + "]\n"
 }
 
 // talk has one bot answer the newest messages in a chat, or steers it when it's already working.
@@ -727,9 +751,7 @@ func history(b *Bot, chat, task string) []LMsg {
 			if m.Card != nil {
 				continue
 			}
-			if q := S.log(chat).idx[m.Reply]; q != nil {
-				text = "[replying to: " + clip(q.Text, 300) + "]\n" + text
-			}
+			text = quoted(chat, b.ID, m.Reply) + text
 			var imgs []Img
 			for _, f := range m.Files {
 				text += fmt.Sprintf("\n[file: %s]", f.Path)
