@@ -68,6 +68,7 @@ type Run struct {
 	tool    string
 	shown   map[string]Act  // the computers it stands on the screen of, and how it says goodbye
 	eye     *Eye            // the app it's using, for watching along
+	away    *time.Timer     // runs while it does something else, see lookAway
 	brakes  map[string]bool // the computers where Esc twice stops it
 	braked  string          // the one where that happened
 	pics    []Img           // pictures the last tools took, for the model

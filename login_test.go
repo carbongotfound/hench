@@ -102,7 +102,7 @@ func TestRealScreenLogin(t *testing.T) {
 	}
 	for _, x := range all {
 		t.Run(x.app, func(t *testing.T) {
-			ctx, stop := context.WithTimeout(context.Background(), 70*time.Second)
+			ctx, stop := context.WithTimeout(context.Background(), 110*time.Second)
 			defer stop()
 			mu.Lock()
 			clear(got)
@@ -116,7 +116,7 @@ func TestRealScreenLogin(t *testing.T) {
 				defer c.Process.Kill()
 			}
 			box, last := map[string]string{}, ""
-			for i := 0; i < 20 && len(box) < 3; i++ {
+			for i := 0; i < 60 && (box["Your email"] == "" || box["Your secret"] == "" || i < 20 && len(box) < 3); i++ { // the first page of a new browser can take long
 				time.Sleep(time.Second)
 				s, err := Act{Do: "find", At: x.app}.do(ctx)
 				last = fmt.Sprint(s.Text, err)

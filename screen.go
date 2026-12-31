@@ -803,9 +803,36 @@ func screens(v in) (any, error) {
 	return map[string]bool{"hands": s.Hands, "eyes": s.Eyes}, err
 }
 
+// A bot often does something short in between, like reading a file, and goes right back. Closing the live picture each time made it look like it had stopped.
+var awayAfter = 45 * time.Second
+
+// lookAway is for a step without the screen. The live picture and the bot over there only go when it doesn't come back.
+func (r *Run) lookAway() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.away != nil || r.eye == nil && len(r.shown) == 0 {
+		return
+	}
+	var t *time.Timer
+	t = time.AfterFunc(awayAfter, func() {
+		r.mu.Lock()
+		if r.away != t { // it came back, or the job is over
+			r.mu.Unlock()
+			return
+		}
+		r.eye = nil
+		state, tool := r.state, r.tool
+		r.mu.Unlock()
+		r.leaveScreens(true)
+		r.shows(state, tool)
+	})
+	r.away = t
+}
+
 // leaveScreens lets it wave and go once the job is over.
 func (r *Run) leaveScreens(ok bool) {
 	r.mu.Lock()
+	r.away = nil
 	shown := r.shown
 	r.shown = nil
 	r.mu.Unlock()

@@ -128,12 +128,27 @@ for l in sys.stdin:
 	if s := r.exec("run", json.RawMessage(`{"doing":"x","cmd":"echo [$X_COM]"}`)); !strings.Contains(s, "[]") {
 		t.Fatal("a command got it: " + s)
 	}
-	// the live picture goes as soon as the bot does something else
+	// the live picture stays for something short in between, and goes when the bot is really done with the screen
+	defer func(was time.Duration) { awayAfter = was }(awayAfter)
+	awayAfter = 300 * time.Millisecond
+	live := func() bool { r.mu.Lock(); defer r.mu.Unlock(); return r.live()["screen"] != nil }
 	r.eye = &Eye{name: "Mac mini"}
-	if r.exec("remember", json.RawMessage(`{"fact":"x"}`)); r.live()["screen"] == nil {
+	does := func(name, a string) { r.exec(name, json.RawMessage(a)) }
+	if does("remember", `{"fact":"x"}`); !live() {
 		t.Fatal("a note in between hid the screen")
 	}
-	if r.exec("run", json.RawMessage(`{"doing":"x","cmd":"echo hi"}`)); r.live()["screen"] != nil {
+	if does("run", `{"doing":"x","cmd":"echo hi"}`); !live() {
+		t.Fatal("a short command hid the screen")
+	}
+	if does("screen", `{"doing":"x","do":"find"}`); r.away != nil {
+		t.Fatal("back on the screen, and it still wants to close")
+	}
+	if time.Sleep(500 * time.Millisecond); !live() {
+		t.Fatal("it closed although the bot went back")
+	}
+	does("run", `{"doing":"x","cmd":"echo hi"}`)
+	does("run", `{"doing":"x","cmd":"echo hi"}`)
+	if time.Sleep(500 * time.Millisecond); live() {
 		t.Fatal("still showing a screen nobody uses")
 	}
 	S.Lock()
