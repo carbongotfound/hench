@@ -270,6 +270,8 @@ func TestLink(t *testing.T) {
 	}
 
 	// off switch, new name, and getting unlinked
+	win.until("/api/chat/"+old, `"text":"hi"`) // or the next message lands in the middle of this job
+	win.do("stop", map[string]any{"chat": old})
 	win.do("here", map[string]any{"set": map[string]any{"noBots": true}})
 	ask("list", "switched off bot access", 1)
 	win.do("here", map[string]any{"set": map[string]any{"noBots": false, "name": "Gaming rig"}})
