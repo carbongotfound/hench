@@ -48,7 +48,12 @@ final class Window: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptM
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_: NSApplication) -> Bool { true }
-    func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows: Bool) -> Bool { window.deminiaturize(nil); window.makeKeyAndOrderFront(nil); return false }
+    func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows: Bool) -> Bool { front(); return false }
+    func front() {
+        window.deminiaturize(nil)
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
 
     // The page has no title bar of its own to drag, so it asks.
     func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -103,4 +108,8 @@ let window = Window(url)
 app.setActivationPolicy(.regular)
 app.mainMenu = menu()
 app.delegate = window
+signal(SIGUSR1, SIG_IGN) // showWindow in plat_unix.go wants it in front
+let wanted = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
+wanted.setEventHandler { window.front() }
+wanted.resume()
 app.run()

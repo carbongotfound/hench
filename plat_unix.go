@@ -302,7 +302,7 @@ func showWindow(chat string) {
 		defer win.Unlock()
 		if win.cmd != nil {
 			goTo(chat)
-			opener(filepath.Dir(filepath.Dir(filepath.Dir(exe)))) // brings the open window to the front
+			win.cmd.Process.Signal(syscall.SIGUSR1) // to the front. Not with open: that may reach HenchScreen, which asks for the window again
 			return
 		}
 		c := exec.Command(own, appURL(chat))

@@ -814,11 +814,21 @@ func run(_ a: Act) throws -> Seen {
     return Seen(text: "ok. In front: \(called(front()))")
 }
 
+/// macOS takes this program for the whole app, so while it runs a click on Hench's icon lands here. It hands that on to Hench, or no window would open.
+final class Clicked: NSObject, NSApplicationDelegate {
+    func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {
+        _ = try? Process.run(URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("Hench"), arguments: [])
+        return false
+    }
+}
+let clicked = Clicked()
+
 /// Says so when someone presses Esc twice, see escaped in plat_unix.go. Runs next to the one that works, and goes when Hench does.
 if CommandLine.arguments.dropFirst().first == "--esc" {
     guard AXIsProcessTrusted() else { exit(1) }  // macOS would never tell it about a key
     var last = 0.0
     NSApplication.shared.setActivationPolicy(.accessory)
+    NSApplication.shared.delegate = clicked
     NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { e in
         guard e.keyCode == 53, !e.isARepeat, e.cgEvent?.getIntegerValueField(.eventSourceUserData) != ours else { return }
         if e.timestamp - last < 0.6 { print("esc"); exit(0) }
@@ -837,6 +847,7 @@ if CommandLine.arguments.count > 1, CommandLine.arguments[1] != "--guide" {
 
 let nsapp = NSApplication.shared
 nsapp.setActivationPolicy(.accessory)
+nsapp.delegate = clicked
 for f in ["name", "sans"] { CTFontManagerRegisterFontsForURL(URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("../Resources/\(f).ttf").standardizedFileURL as CFURL, .process, nil) }
 if CommandLine.arguments.count > 2 {
     guide = Guide(CommandLine.arguments[2])
