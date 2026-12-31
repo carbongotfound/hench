@@ -39,13 +39,14 @@ export function tellNews(lines = NEWS[0][1], version = NEWS[0][0]) {
       btn("Don't show these", () => { localStorage.noNews = '1'; d.close() }, 'quiet'), btn('Nice', () => d.close(), 'go'))))
   hill(top, 30)
   setTimeout(() => faces.forEach(f => move(f, 'wave')), 350)
+  return d
 }
 // After an update, once the window is up.
 export function afterUpdate(version, isNew) {
-  if (older(version, localStorage.newsSeen || '0') && localStorage.newsSeen[0] === '2') localStorage.newsSeen = version // from before the launch, when the numbers went up to 2.6
-  const lines = isNew || localStorage.noNews ? [] : due(version, localStorage.newsSeen || '0', +localStorage.newsAt || 0)
-  if (!isNew && !lines.length && !localStorage.noNews) return // keep it for later
-  localStorage.newsSeen = version
-  if (lines.length || isNew) localStorage.newsAt = Date.now()
-  if (lines.length) tellNews(lines, version)
+  // Read means closed by hand. The window goes away twice in an update, once for the main computer's and once for its own, and took the news along.
+  const read = () => { localStorage.newsRead = version; localStorage.newsReadAt = Date.now() } // not newsSeen, which counted what nobody got to read
+  if (isNew || localStorage.noNews || !localStorage.newsRead && !localStorage.newsSeen) return read() // a computer that was only just linked missed nothing
+  if (older(st.here.version, version)) return // this computer still has its own restart coming
+  const lines = due(version, localStorage.newsRead || '0', +localStorage.newsReadAt || 0)
+  if (lines.length) tellNews(lines, version).addEventListener('close', read)
 }

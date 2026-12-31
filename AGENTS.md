@@ -79,6 +79,7 @@ Bots get Hench's tools over MCP when they run on the Claude CLI (`serveMCP` in `
 Traps that cost time before:
 - A bot is a `span` that sticks out of its own box, by more or less depending on the screen's scaling. A rule like `.x span { overflow: hidden }` slices it. `whole.py` finds those.
 - The lineup is drawn new on every update of a bot. Not while the mouse is down on it (`press` in `ui/app.js`), or the click lands on nothing. All chats are fetched ahead (`ahead`), so a click switches at once even when the line to the main computer hangs, and Rename is only in the menu: double click for it opened whenever someone clicked again.
+- An iPhone's home screen app lies about its size, and no test browser does. The page gets the whole screen only when it's really that tall and nothing it stands in is `fixed`, or it's cut off at the bottom by the height of the clock (WebKit bug 301108). With the keyboard up `innerHeight` shrinks too, so `fit` in `ui/app.js` compares with the tallest it ever was, and follows where the phone shoved the page. Afterwards it can stay short until the page is laid out again.
 - A window has six requests open at most, and the live updates are one. Something slow, like a website's icon (`siteIcon` in `web.go`), must answer within a second or everything behind it waits.
 - Class names are global. `.in` is a text field, `.under` and `.above` are drag markers, `.on` is selected.
 - Services want `http://localhost:PORT/oauth`, not 127.0.0.1, or they refuse the sign-in.

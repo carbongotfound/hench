@@ -35,7 +35,7 @@ try:
     w.evaluate("0"); w.reload(); w.wait_for_selector('.tile'); w.wait_for_timeout(900); S(w,'08-device'); ok('Windows PC' in w.inner_text('.foot') and 'On Mac mini' in w.inner_text('.foot'),'device name in the booth')
     # Updates on a linked computer. Both Henches are pretended, since a test copy has nothing to download.
     fake={}; did=[]; deaf=[]; runs=[]; nxt={'ready':'','yes':False,'err':''}
-    def here(r): r.fulfill(json={**r.fetch().json(),**fake})
+    def here(r): r.fulfill(json={**r.fetch().json(),'update':'','updateErr':'',**fake}) # not what GitHub really has right now
     def upd(r):
         do=r.request.post_data_json['do']; did.append(do)
         if fake.get('updateErr'): return r.fulfill(status=400,json={'error':fake['updateErr']})

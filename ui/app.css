@@ -631,8 +631,13 @@ button.step { text-decoration: underline; text-decoration-color: var(--dim); tex
 
 /* On a phone: the same app, one hand wide. Everything below is only about size and place, so what's new in the app works here by itself. */
 :root.phone { --top: env(safe-area-inset-top, 0px); --end: env(safe-area-inset-bottom, 0px); overscroll-behavior: none; -webkit-text-size-adjust: 100%; }
-:root.phone body { position: fixed; inset: 0 0 auto; height: var(--vh, 100dvh); -webkit-tap-highlight-color: transparent; }
-@media (display-mode: standalone) { :root.phone body { height: var(--vh, 100vh); } } /* anything else leaves a gap at the bottom of some iPhones */
+:root.phone { background: var(--bg); }
+:root.phone body { position: absolute; inset: var(--vt, 0px) 0 auto; height: var(--vh, 100dvh); -webkit-tap-highlight-color: transparent; }
+/* From the home screen an iPhone gives a page the whole screen only when the page itself is that tall. Otherwise it's cut off early, by as much as the clock at the top is high, and nothing fixed counts. */
+@media (display-mode: standalone), (display-mode: fullscreen) { :root.phone { height: 100vh; } :root.phone body { height: var(--vh, 100vh); } }
+/* It also blurs the top, unless something plain and fixed lies there. */
+:root.phone body::before { content: ''; position: fixed; z-index: 41; inset: 0 0 auto; height: var(--top); background: var(--sky, #0d1533); }
+:root.phone.kb body::before { background: var(--bg); }
 :root.phone :is(button, .tile, .switch) { touch-action: manipulation; }
 :root.phone :is(.rail, .pill, .tabs, .file, .pic, .menu, .btn) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 :root.phone :is(.scroll, .page, .set > section, .apps, .bots, .list, .read) { overscroll-behavior: contain; }
@@ -721,7 +726,8 @@ button.step { text-decoration: underline; text-decoration-color: var(--dim); tex
   .phone .menu .em button { min-width: 44px; font-size: 22px; }
 
   .phone dialog { width: calc(100vw - 24px) !important; max-width: none; max-height: calc(var(--vh, 100vh) - var(--top) - var(--end) - 24px); margin: auto 12px; overflow-y: auto; }
-  .phone.kb dialog { margin-top: calc(var(--top) + 8px); }
+  .phone.kb dialog { margin-top: calc(var(--top) + 8px); translate: 0 var(--vo, 0px); }
+  .phone.kb .note { inset: calc(var(--top) + var(--vo, 0px) + 60px) auto auto 50%; }
   .phone dialog .pad, .phone .maker { width: auto !important; padding: 22px 18px 18px; }
   .phone dialog .end { flex-wrap: wrap; }
   .phone dialog .end .err:empty { display: none; }

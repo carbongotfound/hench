@@ -625,9 +625,10 @@ function drawComp() {
   }
   const act = () => {
     const idle = !t.value.trim() && !d.files.length, run = runsIn(b.id).length > 0
-    end.replaceChildren(run && idle ? $('button', { cls: 'send', title: 'Stop (Esc)', 'aria-label': 'Stop', onclick: go(() => api('stop', { chat: b.id })) }, icon('stop')) : $('button', { cls: 'send', title: run ? 'Send now, it reads this while working' : 'Send', 'aria-label': 'Send', disabled: idle, onclick: send }, icon('up')))
+    end.replaceChildren(run && idle ? $('button', { cls: 'send', title: 'Stop (Esc)', 'aria-label': 'Stop', onclick: go(() => api('stop', { chat: b.id })) }, icon('stop')) : $('button', { cls: 'send', title: run ? 'Send now, it reads this while working' : 'Send', 'aria-label': 'Send', disabled: idle, onmousedown: e => e.preventDefault(), onclick: send }, icon('up')))
   }
   const end = $('span', { cls: 'end' })
+  // pressing it leaves the message box focused, or a phone puts its keyboard away
   const send = go(async () => {
     const text = t.value.trim(), up = d.files, reply = st.quote?.id
     if (!text && !up.length) return
@@ -992,14 +993,25 @@ function thumbs() {
     log.querySelector('.tap')?.classList.remove('tap')
     if (m && !had) m.classList.add('tap')
   })
-  // The keyboard lies over the page and pushes it up, so the page gets as tall as what's left.
-  const v = visualViewport, fit = () => {
-    const up = v.height < innerHeight - 120
-    up ? document.documentElement.style.setProperty('--vh', Math.round(v.height) + 'px') : document.documentElement.style.removeProperty('--vh')
-    document.documentElement.classList.toggle('kb', up)
-    if (up) scrollTo(0, 0)
+  // The keyboard lies over the page and shoves it up, so the page becomes as tall as what's left and goes to where the phone looks.
+  // On the home screen innerHeight shrinks along with it, so it's compared with the tallest it ever was.
+  const v = visualViewport, root = document.documentElement, tall = {}
+  const fit = () => {
+    const full = tall[innerWidth] = Math.max(tall[innerWidth] || 0, v.height), was = root.classList.contains('kb')
+    const up = v.height < full - 120 && !!document.activeElement?.matches('input, textarea')
+    root.classList.toggle('kb', up)
+    for (const [k, px] of [['--vh', v.height], ['--vt', v.pageTop], ['--vo', v.offsetTop]]) up ? root.style.setProperty(k, Math.round(px) + 'px') : root.style.removeProperty(k)
+    if (was && !up) { scrollTo(0, 0); setTimeout(settle, 400) }
   }
-  v.addEventListener('resize', fit); v.addEventListener('scroll', () => v.offsetTop && scrollTo(0, 0)); fit()
+  const settle = () => { // afterwards it can stay short until the page is laid out anew
+    if (v.height > tall[innerWidth] - 20 || root.classList.contains('kb')) return
+    const at = [...document.querySelectorAll('.scroll, .page, .bots, .set > section')].map(e => [e, e.scrollTop, e.scrollLeft])
+    document.body.style.display = 'none'; document.body.offsetHeight; document.body.style.display = ''
+    for (const [e, y, x] of at) { e.scrollTop = y; e.scrollLeft = x }
+  }
+  for (const e of ['resize', 'scroll']) v.addEventListener(e, fit)
+  for (const e of ['focusin', 'focusout']) addEventListener(e, () => setTimeout(fit, 60)) // later, because sending swaps the box for a new one
+  fit()
   navigator.serviceWorker?.register('/sw.js').then(keepRinging).catch(() => {})
   navigator.serviceWorker?.addEventListener('message', e => bot(e.data.chat) && show(e.data.chat))
 }
@@ -1023,7 +1035,7 @@ try {
   askHere()
   drawUpdate()
   if (st.here.phone) setTimeout(askRing, 1200)
-  setTimeout(() => document.querySelector('dialog[open]') || afterUpdate(st.version, !!arrive || st.here.phone && !localStorage.newsSeen), arrive ? 0 : 900)
+  setTimeout(() => document.querySelector('dialog[open]') || afterUpdate(st.version, !!arrive), arrive ? 0 : 900)
   if (arrive) requestAnimationFrame(() => requestAnimationFrame(arrive)) // a bot rounds its size to whole pixels one frame after it's drawn
 } catch (x) { x.away ? await asleep() : body.replaceChildren($('p', { style: 'margin:auto;grid-area:1/1/-1/-1' }, 'Hench could not start: ' + x.message)) }
 

@@ -16,9 +16,10 @@ const chance = n => { const x = Math.sin(n * 127.1) * 43758.5453; return x - Mat
 const ridge = (x, wide, tall, up, from) => up + Math.sin(x / wide + from) * tall + Math.sin(x / (wide * .43) + from * 2.7) * tall * .45
 
 function draw(e, ground) {
-  const day = document.documentElement.classList.contains('light'), P = WINTER ? day ? DAYSNOW : NIGHTSNOW : day ? DAY : NIGHT, W = Math.ceil(e.clientWidth / C), H = Math.ceil(e.clientHeight / C), key = [W, H, day].join()
+  const day = document.documentElement.classList.contains('light'), P = WINTER ? day ? DAYSNOW : NIGHTSNOW : day ? DAY : NIGHT, clock = parseFloat(getComputedStyle(e).getPropertyValue('--top')) || 0, W = Math.ceil(e.clientWidth / C), H = Math.ceil((e.clientHeight - clock) / C), key = [W, H, day].join()
   if (!W || !H || e.dataset.scene === key) return
   e.dataset.scene = key
+  document.documentElement.style.setProperty('--sky', P.sky[0]) // plain behind a phone's clock
   const c = document.createElement('canvas'), g = c.getContext('2d'), px = (x, y, k, w = 1, h = 1) => { g.fillStyle = k; g.fillRect(x | 0, y | 0, w, h) }
   const stamp = (rows, x, y, k) => rows.forEach((r, j) => [...r].forEach((q, i) => q === '#' && px((x | 0) + i, (y | 0) + j, k)))
   c.width = W; c.height = H
