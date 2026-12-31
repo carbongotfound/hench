@@ -14,7 +14,7 @@ try:
     g.click('.eats >> text=School'); g.click('.eats >> text=Code'); g.wait_for_timeout(1600); g.mouse.move(5,5); g.screenshot(path=O+'/f4.png'); ok(g.inner_text('.floor .go')=='Hire these 2','hire button counts'); g.click('.floor .go'); g.wait_for_timeout(2200); g.screenshot(path=O+'/f5.png')
     print(g.inner_text('.floor')); g.click('.floor button.go' if g.locator('.floor button.go').count() else 'text=Later'); g.wait_for_timeout(1500); g.screenshot(path=O+'/f6.png'); g.wait_for_selector('.arriving',state='attached',timeout=9000)
     off=g.evaluate('''new Promise(done=>{ let last; const look=()=>{ const own=[...document.querySelectorAll('.start .one canvas')].map(c=>c.getBoundingClientRect()); if(!own.length) return done(Math.max(...last)); last=own.map((r,i)=>{ const t=document.querySelectorAll('.tile canvas')[i]?.getBoundingClientRect(); return t?Math.hypot(r.x-t.x,r.y-t.y)+Math.abs(r.width-t.width):999 }); requestAnimationFrame(look) }; look() })'''); ok(off<4,'everyone walks to their own spot, off by %.1f px'%off); ok(g.locator('.arriving').count()==0,'the first run cleans up'); g.wait_for_selector('.start',state='detached',timeout=9000); g.wait_for_timeout(3200); g.screenshot(path=O+'/f7.png'); print(g.inner_text('.log'))
-    ok(g.locator('.news').count()==0 and g.evaluate('!!localStorage.newsSeen'),'no news on a first run')
+    ok(g.locator('.news').count()==0 and g.evaluate('!!localStorage.newsRead'),'no news on a first run')
     ok(g.locator('.tile').count()==3,'three hired'); s=g.evaluate("import('/lib.js').then(l=>l.api('state'))"); print(s['facts'],[x['name'] for x in s['config']['providers']])
     b.close()
 finally: app.terminate()

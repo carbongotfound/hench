@@ -29,6 +29,10 @@ import (
 
 var releases = "https://api.github.com/repos/carbongotfound/hench/releases/latest"
 
+// Betas are for the maker's own computers. They sit in a private repo, so it takes that GitHub sign-in on the main computer to get
+// one, and having installed one by hand to look for them at all (followBetas).
+var betas = "https://api.github.com/repos/carbongotfound/hench-test/releases?per_page=20"
+
 var assets = map[string]string{"windows": "Hench.exe", "darwin": "Hench-Mac.zip"}
 
 type published struct {
@@ -49,8 +53,10 @@ var update struct {
 var checkMu sync.Mutex
 var jobsOn atomic.Int32 // work the main computer is doing on this one
 
-// newer compares versions like 2.10.0 and 2.9.1.
+// newer compares versions like 2.10.0 and 2.9.1. 2.10.0-beta.2 comes after beta.1 and before 2.10.0 itself.
 func newer(a, b string) bool {
+	a, betaA, isA := strings.Cut(a, "-beta.")
+	b, betaB, isB := strings.Cut(b, "-beta.")
 	x, y := strings.Split(a, "."), strings.Split(b, ".")
 	for i := 0; i < 3; i++ {
 		m, n := 0, 0
@@ -64,7 +70,40 @@ func newer(a, b string) bool {
 			return m > n
 		}
 	}
-	return false
+	if isA && isB {
+		m, _ := strconv.Atoi(betaA)
+		n, _ := strconv.Atoi(betaB)
+		return m > n
+	}
+	return isB && !isA && a != ""
+}
+
+// newestOf looks through a list of betas for one that's newer than the finished version. Nothing if there is none.
+func newestOf(list []byte, than string) (best []byte, err error) {
+	var all []json.RawMessage
+	if err := json.Unmarshal(list, &all); err != nil {
+		return nil, err
+	}
+	for _, one := range all {
+		var x struct {
+			Tag   string `json:"tag_name"`
+			Draft bool   `json:"draft"`
+		}
+		if json.Unmarshal(one, &x) == nil && !x.Draft && newer(strings.TrimPrefix(x.Tag, "v"), than) {
+			best, than = one, strings.TrimPrefix(x.Tag, "v")
+		}
+	}
+	return best, nil
+}
+
+// followBetas starts looking for more of them once one runs. The switch for it only shows up then.
+func followBetas() {
+	S.Lock()
+	defer S.Unlock()
+	if strings.Contains(version, "-beta.") && S.Cfg.Beta == "" {
+		S.Cfg.Beta = "on"
+		S.save("config")
+	}
 }
 
 // installed is what gets replaced: the exe, or the whole app on a Mac.
@@ -93,6 +132,11 @@ func program(at string) string {
 // beside is where a new or old copy waits. It has to keep its ending, or Windows won't start it.
 func beside(at, what string) string {
 	ext := filepath.Ext(at)
+	if ext == ".app" { // out of sight and with the same name, or macOS lists it as an app called Hench.new
+		dir := filepath.Join(filepath.Dir(at), ".hench-"+what)
+		os.MkdirAll(dir, 0755)
+		return filepath.Join(dir, filepath.Base(at))
+	}
 	return strings.TrimSuffix(at, ext) + "." + what + ext
 }
 
@@ -181,6 +225,29 @@ func fromGitHub(ctx context.Context, file string) ([]byte, error) {
 	if err == errKey {
 		if key = gitHubKey(); key != "" {
 			b, err = download(ctx, releases, "application/vnd.github+json", key, 1<<20)
+		}
+	}
+	S.Lock()
+	beta := S.Cfg.Beta == "on" && S.Cfg.Link == nil // a linked one that can't reach its main computer waits for it
+	S.Unlock()
+	if beta && err == nil {
+		var done published
+		json.Unmarshal(b, &done)
+		finished := strings.TrimPrefix(done.Tag, "v")
+		var one []byte
+		k := gitHubKey()
+		if k == "" {
+			err = errKey
+		} else if list, e := download(ctx, betas, "application/vnd.github+json", k, 8<<20); e != nil {
+			err = e
+		} else {
+			one, err = newestOf(list, finished)
+		}
+		if one != nil {
+			b, key = one, k
+		}
+		if newer(finished, version) { // that one never has to wait for the betas to work
+			err = nil
 		}
 	}
 	if err != nil || file == "" {
@@ -332,9 +399,17 @@ func startAgain(at string, show bool) error {
 func keepUpdated() {
 	at, err := installed()
 	if err == nil {
-		time.AfterFunc(20*time.Second, func() { os.RemoveAll(beside(at, "old")) }) // the last version may still be closing
+		time.AfterFunc(20*time.Second, func() { // the last version may still be closing
+			os.RemoveAll(beside(at, "old"))
+			if app, ok := strings.CutSuffix(at, ".app"); ok { // where they were up to 0.2.0-beta.1
+				os.RemoveAll(app + ".old.app")
+				os.RemoveAll(app + ".new.app")
+			}
+		})
+		intoDock(at)
 	}
 	noteVersion()
+	followBetas()
 	if S.Cfg.Autostart {
 		setAutostart(true) // it may have moved since
 	}
@@ -347,8 +422,27 @@ func keepUpdated() {
 		update.Unlock()
 		if since > time.Hour || since > 10*time.Minute && hub.windows("")+int(awayWindows.Load()) > 0 {
 			checkNow()
+			follow()
 		}
 	}
+}
+
+// follow gives a linked computer the version its main computer already runs. The user said yes to that one, and once is enough.
+func follow() {
+	road.Lock()
+	theirs := road.ver
+	road.Unlock()
+	update.Lock()
+	ready := update.ready
+	update.Unlock()
+	if linked() != nil && follows(ready, theirs, version) {
+		updateAction(in{Do: "now"})
+	}
+}
+
+// follows is a no to anything newer than what the main computer has: nobody said yes to that yet.
+func follows(ready, theirs, ours string) bool {
+	return ready != "" && ready == theirs && newer(theirs, ours)
 }
 
 func checkNow() error {

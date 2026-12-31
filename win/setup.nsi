@@ -1,4 +1,4 @@
-; One click: installs for this user only, so Windows never asks for an administrator. Built with: makensis -DVERSION=0.1.0 win/setup.nsi
+; One click: installs for this user only, so Windows never asks for an administrator. Built with: makensis -DVERSION=0.1.0 -DNUMBERS=0.1.0 win/setup.nsi
 Unicode true
 !include LogicLib.nsh
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Hench"
@@ -13,7 +13,7 @@ AutoCloseWindow true
 ShowInstDetails nevershow
 ShowUninstDetails nevershow
 BrandingText " "
-VIProductVersion "${VERSION}.0"
+VIProductVersion "${NUMBERS}.0"
 VIAddVersionKey ProductName "Hench"
 VIAddVersionKey FileDescription "Hench Setup"
 VIAddVersionKey FileVersion "${VERSION}"

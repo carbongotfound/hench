@@ -1,6 +1,7 @@
 package main
 
 import (
+	"runtime"
 	"testing"
 	"unsafe"
 
@@ -9,6 +10,8 @@ import (
 
 // The page takes over the title bar's room; the side borders stay so the window can still be resized.
 func TestFrame(t *testing.T) {
+	runtime.LockOSThread() // a window only listens to the thread that made it, on another one this waits forever
+	defer runtime.UnlockOSThread()
 	cls, _ := windows.UTF16PtrFromString("STATIC")
 	h, _, err := pCreateWindow.Call(0, uintptr(unsafe.Pointer(cls)), uintptr(unsafe.Pointer(cls)), 0x10CF0000, 50, 50, 600, 400, 0, 0, 0, 0)
 	if h == 0 {
@@ -30,5 +33,23 @@ func TestFrame(t *testing.T) {
 	pShowWindow.Call(h, 3)
 	if _, c := size(); c.right <= c2.right {
 		t.Fatal("didn't maximize", c)
+	}
+	// all of the screen, and back to exactly how it was
+	for _, show := range []uintptr{3, 9} {
+		pShowWindow.Call(h, show)
+		w3, c3 := size()
+		frame(h, "full")
+		w4, c4 := size()
+		sx, _, _ := user32.NewProc("GetSystemMetrics").Call(0)
+		sy, _, _ := user32.NewProc("GetSystemMetrics").Call(1)
+		t.Log("before", w3, c3, "full", w4, c4, "screen", sx, sy)
+		if w4 != (rect{0, 0, int32(sx), int32(sy)}) || c4 != w4 {
+			t.Fatal("not the whole screen")
+		}
+		frame(h, "full") // twice is once
+		frame(h, "back")
+		if w5, c5 := size(); w5 != w3 || c5 != c3 {
+			t.Fatal("not back where it was: ", w5, c5)
+		}
 	}
 }

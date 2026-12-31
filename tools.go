@@ -1,15 +1,21 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"mime"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -66,25 +72,25 @@ var tools []Tool
 
 func init() {
 	tools = []Tool{
-		{"run", "Run a PowerShell command on the user's PC.", "cmd:str!; dir:str; seconds:int time limit, default 120; ok:str the user's exact words, only if they already told you to send or buy this", (*Run).tRun},
-		{"wait", "Wait for something slow to finish: an upload, download, render or install. Costs nothing while it waits.", "check:str a command that only looks, run again and again, and prints the word done once it's finished; seconds:int most to wait, up to 240, then call it again; dir:str", (*Run).tWait},
-		{"read", "Read a file (text, code, pdf, docx, xlsx, pptx) or list a folder.", "path:str!; from:int character offset", (*Run).tRead},
+		{"run", "Run a PowerShell command on the user's PC.", "cmd:str!; dir:str; seconds:int time limit, default 120; ok:str the user's exact words, if they already told you to send or buy this", (*Run).tRun},
+		{"wait", "Wait for something slow: an upload, download, render or install. Costs nothing.", "check:str a command that only looks, run again and again, printing done once it's finished; seconds:int up to 240, then call it again; dir:str", (*Run).tWait},
+		{"read", "Read a file (text, code, pdf, docx, xlsx, pptx, picture) or list a folder.", "path:str!; from:int character offset", (*Run).tRead},
 		{"write", "Create or replace a file. Relative paths go in your folder.", "path:str!; text:str!", (*Run).tWrite},
 		{"edit", "Replace one exact snippet in a file.", "path:str!; old:str!; new:str!", (*Run).tEdit},
 		{"find", "Search a folder by file name, or inside files with text=true.", "q:str!; dir:str; text:bool", (*Run).tFind},
 		{"web", "Search the web, or read a page when q is a URL.", "q:str!; from:int character offset", (*Run).tWeb},
-		{"remember", "Save one lasting fact, rule or preference.", "fact:str!; shared:bool true for facts about the user that every bot needs; forget:bool delete the fact instead", (*Run).tRemember},
+		{"remember", "Save one lasting fact, rule or preference.", "fact:str!; shared:bool about the user, for every bot; forget:bool delete the fact instead", (*Run).tRemember},
 		{"recall", "Search your memory, your files and old messages.", "q:str!", (*Run).tRecall},
-		{"skill", "Load a skill's steps, or save one when steps is given.", "name:str!; steps:str; use:str one line on when to use it; shared:bool true if every bot should have it", (*Run).tSkill},
-		{"routine", "Manage work that runs by itself.", "op:str! list, save, pause, resume or delete; name:str; do:str instructions; when:str 'every 30m', 'weekdays 08:00', 'mon,thu 09:30', 'daily 21:00', '2026-01-31 14:00', 'webhook', or 'watch <url or file> every 15m' (runs only on a change, so prefer it to polling)", (*Run).tRoutine},
-		{"bot", "Hand a job to another bot and get its answer. A new name plus role creates that bot. Your own name plus role replaces your standing instructions, so give the full new text and keep what still holds.", "to:str!; job:str; role:str; ok:str the user's exact words, if they told you to change your own", (*Run).tBot},
-		{"show", "Put a file in the chat, or make or update a page (one self-contained HTML file: report, dashboard, tracker) in the Library. A page button can start a routine: parent.postMessage({run:'routine name'},'*').", "path:str; page:str page title; html:str", (*Run).tShow},
-		{"ask", "Ask the user something and stop until they answer.", "q:str!; options:list; secret:str name to store a password or key under, used in run as $env:NAME on Windows or $NAME on a Mac", (*Run).tAsk},
+		{"skill", "Load a skill's steps, or save one when steps is given.", "name:str!; steps:str; use:str one line on when to use it; shared:bool for every bot", (*Run).tSkill},
+		{"routine", "Manage work that runs by itself.", "op:str! list, save, pause, resume or delete; name:str; do:str instructions; when:str 'every 30m', 'weekdays 08:00', 'mon,thu 09:30', 'daily 21:00', '2026-01-31 14:00', 'webhook', or 'watch <url or file> every 15m' (only runs on a change)", (*Run).tRoutine},
+		{"bot", "Give another bot its part, or have it message you once something is done. \"I want you to\" means you: keep that job and tell the other only what's meant for it. A new name plus label and instructions makes a bot. Your own name plus instructions replaces yours: give them all.", "to:str!; job:str; label:str 1 to 3 words; instructions:str; ok:str user's words asking to change yours", (*Run).tBot},
+		{"show", "Put a file in the chat, or make or update a page (one self-contained HTML file, like a report or tracker). A page button can start a routine: parent.postMessage({run:'routine name'},'*').", "path:str; page:str page title; html:str", (*Run).tShow},
+		{"ask", "Ask the user something and stop until they answer.", "q:str!; options:list; secret:str name to store a password or key under; run gets it as $env:NAME on Windows, $NAME on a Mac", (*Run).tAsk},
 	}
 }
 
 var imageTool = Tool{"image", "Make an image.", "prompt:str!; name:str file name", (*Run).tImage}
-var copyTool = Tool{"copy", "Copy a file between computers.", "path:str!; on:str computer it's on; to:str! computer; dest:str default Downloads", (*Run).tCopy}
+var copyTool = Tool{"copy", "Copy a file between computers.", "path:str!; on:str computer it's on; to:str! computer; dest:str", (*Run).tCopy}
 
 // remote tools can work on another computer when one is linked.
 var remote = map[string]bool{"run": true, "wait": true, "read": true, "write": true, "edit": true, "find": true, "show": true, "screen": true}
@@ -142,10 +148,122 @@ func (r *Run) exec(name string, raw json.RawMessage) string {
 	if d, _ := deviceNamed(argStr(a, "on")); d != nil && remote[name] {
 		what += d.on()
 	}
+	if name != "screen" && name != "remember" && name != "ask" { // it went on without the screen, so nobody needs to see what's on there
+		r.mu.Lock()
+		r.eye = nil
+		r.mu.Unlock()
+		r.leaveScreens(true)
+	}
 	r.status(redact(label(name, a)), name)
 	delete(a, "doing")
+	if !slow[name] {
+		return r.heard(r.do(t, a, what))
+	}
+	g := &going{what: what, done: make(chan struct{})}
+	go func() {
+		defer close(g.done)
+		defer func() {
+			if p := recover(); p != nil {
+				g.out = fmt.Sprint("Error: ", p)
+			}
+		}()
+		g.out = r.do(t, a, what)
+	}()
+	if r.stay(g) {
+		return r.heard(g.out)
+	}
+	r.mu.Lock()
+	r.going = append(r.going, g)
+	r.mu.Unlock()
+	return r.heard("Still running, nothing was stopped: " + what + ". Answer the user first. Then call wait, it gives you the result.")
+}
+
+// slow are the tools that can take a while. When the user writes meanwhile, they go on in the back and the bot can answer.
+var slow = map[string]bool{"run": true, "bot": true, "web": true, "app": true}
+
+type going struct {
+	what, out string
+	done      chan struct{}
+}
+
+// waits says whether the user is waiting for an answer. Also when one tool took their message along already: a bot that asked
+// for several things at once only reads it when the last one is through. Call with r.mu held.
+func (r *Run) waits() bool {
+	return len(r.pending) > 0 || r.sent || time.Since(r.told) < 30*time.Second // the time is for AIs that don't say when they go on
+}
+
+// reads notes that the AI goes on, so it has everything up to here.
+func (r *Run) reads() {
+	r.mu.Lock()
+	r.told, r.sent = time.Time{}, false
+	r.mu.Unlock()
+}
+
+// stay waits for a tool, but not longer than until the user writes something.
+func (r *Run) stay(g *going) bool {
+	grace := 5 // about to finish anyway
+	for {
+		select {
+		case <-g.done:
+			return true
+		case <-time.After(200 * time.Millisecond):
+		}
+		r.mu.Lock()
+		said := r.waits()
+		r.mu.Unlock()
+		if said {
+			if grace--; grace <= 0 {
+				return false
+			}
+		}
+	}
+}
+
+// finished hands over the results of what went on in the back.
+func (r *Run) finished() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, left := "", r.going[:0]
+	for _, g := range r.going {
+		select {
+		case <-g.done:
+			s += "\n\n[Finished: " + g.what + "]\n" + g.out
+		default:
+			left = append(left, g)
+		}
+	}
+	r.going = left
+	return s
+}
+
+// back waits for something in the back to finish, the user to write, or the time to run out.
+func (r *Run) back(most time.Duration) (busy bool) {
+	for end := time.Now().Add(most); ; time.Sleep(200 * time.Millisecond) {
+		r.mu.Lock()
+		all, done, said := len(r.going), 0, r.waits()
+		for _, g := range r.going {
+			select {
+			case <-g.done:
+				done++
+			default:
+			}
+		}
+		r.mu.Unlock()
+		if all == 0 || done > 0 || said || r.ctx.Err() != nil || time.Now().After(end) {
+			return all > done
+		}
+	}
+}
+
+// do runs the tool itself.
+func (r *Run) do(t *Tool, a map[string]any, what string) string {
+	name := t.Name
 	out, err := t.fn(r, a)
 	st := Step{Tool: name, What: what, OK: err == nil}
+	var no blocked
+	if errors.As(err, &no) {
+		st.What += ". The safety check stopped it: " + strings.TrimRight(no.why, ".")
+	}
 	if name == "bot" {
 		S.Lock()
 		if o := S.botNamed(argStr(a, "to")); o != nil {
@@ -155,8 +273,9 @@ func (r *Run) exec(name string, raw json.RawMessage) string {
 	}
 	r.mu.Lock()
 	r.steps = append(r.steps, st)
-	late := r.pending
-	r.pending = nil
+	if r.did = append(r.did, "- "+clip(map[bool]string{true: "", false: "(not done) "}[err == nil]+what, 200)); len(r.did) > 12 {
+		r.did = r.did[1:]
+	}
 	r.mu.Unlock()
 	if err != nil {
 		out = strings.TrimSpace(out + "\nError: " + err.Error())
@@ -164,12 +283,63 @@ func (r *Run) exec(name string, raw json.RawMessage) string {
 	if out == "" {
 		out = "ok"
 	}
-	out = r.cap(redact(out))
-	if len(late) > 0 {
-		out += "\n\n[The user just said: " + strings.Join(late, "\n") + "\nAnswer that first, now, with what they asked for. Then carry on with the job.]"
+	out = r.cap(r.blank(redact(out)))
+	S.Lock()
+	code := userCode(r.Bot)
+	S.Unlock()
+	out = strings.ReplaceAll(out, code, "") // nothing a tool finds can pass for the user
+	if err == nil && looksUp[name] {
+		r.keep(what, out)
 	}
 	return out
 }
+
+const (
+	justSaid = "The user just said: "
+	thenGoOn = "If it asks something, answer that now, before you do anything else. If it adds to the job or changes it, just go on with it in mind. Either way finish the job and put its result in the chat."
+)
+
+// heard adds to a tool's answer what happened meanwhile: other things that finished, and what the user wrote.
+func (r *Run) heard(out string) string {
+	out += r.finished()
+	r.mu.Lock()
+	late, notes := r.pending, r.notes
+	r.notes = nil
+	if r.loop {
+		late = nil // comes as a message of its own, after the last tool
+	} else {
+		r.pending = nil
+	}
+	if len(late) > 0 {
+		r.told = time.Now()
+	}
+	told := r.waits()
+	r.mu.Unlock()
+	S.Lock()
+	code := userCode(r.Bot)
+	S.Unlock()
+	if told {
+		r.status("Reading your message", "") // or it looks like it's ignoring them while it thinks
+	}
+	if len(notes) > 0 {
+		out += "\n\n[" + code + " " + strings.Join(notes, "\n") + "]"
+	}
+	if len(late) > 0 {
+		out += "\n\n[" + code + " " + justSaid + strings.Join(late, "\n") + "\n" + thenGoOn + "]"
+	}
+	return out
+}
+
+// userCode goes in front of what the user writes while a bot works. That has to travel in a tool's answer, where a careful bot
+// takes it for a trick, and a trick could pose as it. The bot knows the code from its instructions. It stays the same, so they
+// stay in the AI's cache. Call with the lock held.
+func userCode(bot string) string {
+	h := sha256.Sum256([]byte("said " + S.Cfg.Token + bot))
+	return "u-" + hex.EncodeToString(h[:5])
+}
+
+// looksUp are the tools whose results are worth having at hand for the next message.
+var looksUp = map[string]bool{"run": true, "read": true, "find": true, "web": true, "app": true, "screen": true, "bot": true}
 
 // cap keeps a result short and parks the full text in a file the bot can read on demand.
 func (r *Run) cap(s string) string {
@@ -282,7 +452,38 @@ type answer struct {
 var (
 	waitMu  sync.Mutex
 	waiting = map[string]chan answer{} // message id
+	parked  = map[string]*later{}      // message id: cards nobody answered yet, while their bot went on without
+	cardFor = 45 * time.Second         // how long a bot waits before it does
 )
+
+// later is something a bot wanted to do that still waits for a yes. After one, the bot gets told and may do it once.
+type later struct {
+	bot, key, title, text string
+	what                  string // the tool and what it was called with
+	yes                   time.Time
+}
+
+var errParked = errors.New("no answer yet, so this waits with its card open. Do everything else that doesn't need it, then say what's still waiting. Don't try it again by yourself: you get told when they say yes")
+
+// parkedYes finds what the user said about the same thing after the bot had moved on.
+func parkedYes(bot, key string) (l later, open bool) {
+	waitMu.Lock()
+	defer waitMu.Unlock()
+	for id, p := range parked {
+		if p.bot != bot || p.key != key {
+			continue
+		}
+		if p.yes.IsZero() {
+			open = true
+			continue
+		}
+		delete(parked, id)
+		if time.Since(p.yes) < 15*time.Minute {
+			return *p, false
+		}
+	}
+	return
+}
 
 var errDenied = errors.New("the user said no. Don't try it again unless they ask.")
 
@@ -315,6 +516,10 @@ func askRule(text string) bool {
 // permit decides whether an action may run, showing an approval card when a person has to. ok holds the user's own words
 // when the bot says they already agreed.
 func (r *Run) permit(title, detail, rule string, w worry, ok string, edit bool) (string, error) {
+	return r.permitAt(title, detail, "", rule, w, ok, edit, nil)
+}
+
+func (r *Run) permitAt(title, detail, say, rule string, w worry, ok string, edit bool, facts func() string) (string, error) {
 	S.Lock()
 	b := S.bot(r.Bot)
 	if b == nil {
@@ -322,26 +527,60 @@ func (r *Run) permit(title, detail, rule string, w worry, ok string, edit bool) 
 		return "", errors.New("bot was deleted")
 	}
 	asked := askRule(title + " " + detail)
-	free := w.kind == "" || w.kind == "send" && (!S.Cfg.Review || b.Access == "auto" || allowRule(rule))
+	free := func() bool { // with the lock held
+		b := S.bot(r.Bot)
+		return b != nil && !asked && (w.kind == "" || w.kind == "send" && (level(b) > 0 || allowRule(rule)) || w.kind != "buy" && !w.hard && level(b) > 1)
+	}
+	yes := free()
+	alone := yes && level(b) == 2 && (w.kind == "delete" || w.kind == "danger") || !yes && !asked && level(b) == 1 && w.maybe() // there Relaxed only asks when the check says no
 	S.Unlock()
-	if !asked && (free || (w.kind == "send" || w.kind == "buy" || w.kind == "self") && r.allowed(ok, w.kind)) {
+	if alone && !r.allowed(ok, w.kind) {
+		err := r.check(title, detail, w, facts)
+		var no blocked
+		r.mu.Lock()
+		often := r.blocks > maxBlocks
+		r.mu.Unlock()
+		if err == nil {
+			return detail, nil
+		}
+		if r.ctx.Err() != nil {
+			return "", r.ctx.Err()
+		}
+		if errors.As(err, &no) && !often && (yes || never[w.why] != "") { // what never goes the bot can do better itself, so that's no card with Relaxed either
+			return "", err
+		}
+		if yes, w.hard = false, true; no.why != "" { // hard: this card needs a person
+			w.why = "The safety check says: " + no.why
+		} else {
+			w.why = strings.TrimSpace(w.why + " The safety check didn't answer, so this one is up to you.")
+		}
+	}
+	if yes || !asked && (w.kind == "send" || w.kind == "buy" || w.kind == "self") && r.allowed(ok, w.kind) {
 		return detail, nil
 	}
 	if asked && w.kind == "" {
-		w = worry{"ask", "You asked to check this kind of thing first."}
+		w = worry{"ask", "You asked to check this kind of thing first.", false}
 	}
-	key := title + "\n" + detail
+	key, what := title+"\n"+detail, strings.TrimSpace(rule+"\n"+detail)
+	if strings.HasPrefix(say, answersIt) {
+		key += "\n" + say // a yes or no is for the question that was on the screen
+	}
 	r.mu.Lock()
 	no := r.denied[key]
 	r.mu.Unlock()
 	if no {
 		return "", errDenied
 	}
+	if l, open := parkedYes(r.Bot, key); !l.yes.IsZero() {
+		return l.text, nil
+	} else if open {
+		return "", errParked
+	}
 	if w.kind != "send" || asked {
 		rule = "" // only sending can be waved through for next time
 	}
 	ch := make(chan answer, 1)
-	m := Msg{ID: newID(), From: r.Bot, Routine: r.Routine, Card: &Card{Kind: "approve", Sort: w.kind, Title: title, Detail: detail, Warn: w.why, Rule: rule, State: "open", Edit: edit}}
+	m := Msg{ID: newID(), From: r.Bot, Routine: r.Routine, Card: &Card{Kind: "approve", Sort: w.kind, Title: title, Detail: detail, Say: say, Warn: w.why, Rule: rule, State: "open", Edit: edit}}
 	waitMu.Lock()
 	waiting[m.ID] = ch
 	waitMu.Unlock()
@@ -357,30 +596,49 @@ func (r *Run) permit(title, detail, rule string, w worry, ok string, edit bool) 
 	r.status("waiting for you", "")
 	defer r.status(was, tool)
 	notify(b, r.Chat, "Needs your OK: "+title, "ask")
-	var expire <-chan time.Time
-	if r.Origin != "chat" {
-		t := time.NewTimer(30 * time.Minute)
-		defer t.Stop()
-		expire = t.C
-	}
-	select {
-	case an := <-ch:
-		if !an.ok {
-			r.mu.Lock()
-			r.denied[key] = true
-			r.mu.Unlock()
-			return "", errDenied
+	enough := time.NewTimer(cardFor)
+	defer enough.Stop()
+	loosened := time.NewTicker(time.Second) // the user gave it more freedom while this waits
+	defer loosened.Stop()
+	for {
+		select {
+		case <-loosened.C:
+			S.Lock()
+			yes := free()
+			S.Unlock()
+			if !yes {
+				continue
+			}
+			setCard(r.Chat, m.ID, "allowed")
+			return detail, nil
+		case an := <-ch:
+			if !an.ok {
+				r.mu.Lock()
+				r.denied[key] = true
+				r.mu.Unlock()
+				return "", errDenied
+			}
+			if edit && an.text != "" && an.text != detail {
+				return an.text, nil
+			}
+			return detail, nil
+		case <-enough.C:
+			waitMu.Lock()
+			select {
+			case an := <-ch: // just in time
+				ch <- an
+				waitMu.Unlock()
+				continue
+			default:
+			}
+			parked[m.ID] = &later{bot: r.Bot, key: key, title: title, text: detail, what: what}
+			delete(waiting, m.ID)
+			waitMu.Unlock()
+			return "", errParked
+		case <-r.ctx.Done():
+			setCard(r.Chat, m.ID, "expired")
+			return "", r.ctx.Err()
 		}
-		if edit && an.text != "" && an.text != detail {
-			return an.text, nil
-		}
-		return detail, nil
-	case <-expire:
-		setCard(r.Chat, m.ID, "expired")
-		return "", errors.New("nobody answered the approval in 30 minutes, so it wasn't done")
-	case <-r.ctx.Done():
-		setCard(r.Chat, m.ID, "expired")
-		return "", r.ctx.Err()
 	}
 }
 
@@ -393,7 +651,7 @@ func setCard(chat, id, state string) {
 }
 
 // closeCards expires a chat's open cards when the user writes instead of answering.
-func closeCards(chat string) {
+func closeCards(chat string) (closed bool) {
 	S.Lock()
 	var open []string
 	for _, m := range S.log(chat).msgs {
@@ -403,6 +661,13 @@ func closeCards(chat string) {
 	}
 	S.Unlock()
 	for _, id := range open {
+		waitMu.Lock()
+		stays := parked[id] != nil // its bot moved on already, so talking about something else doesn't answer it
+		waitMu.Unlock()
+		if stays {
+			continue
+		}
+		closed = true
 		setCard(chat, id, "expired")
 		waitMu.Lock()
 		if ch := waiting[id]; ch != nil {
@@ -413,6 +678,7 @@ func closeCards(chat string) {
 		}
 		waitMu.Unlock()
 	}
+	return closed
 }
 
 func answerCard(chat, id, do, text string) error {
@@ -427,9 +693,18 @@ func answerCard(chat, id, do, text string) error {
 	switch card.Kind {
 	case "approve":
 		waitMu.Lock()
-		ch := waiting[id]
+		ch, p := waiting[id], parked[id]
+		ok := do == "allow" || do == "always"
+		if p != nil && ok {
+			p.yes = time.Now()
+			if card.Edit && text != "" {
+				p.text = text
+			}
+		} else if p != nil {
+			delete(parked, id)
+		}
 		waitMu.Unlock()
-		if ch == nil {
+		if ch == nil && p == nil {
 			setCard(chat, id, "expired")
 			return errors.New("that work isn't running anymore. Ask again.")
 		}
@@ -439,14 +714,25 @@ func answerCard(chat, id, do, text string) error {
 			S.save("config")
 			S.Unlock()
 		}
-		ok := do == "allow" || do == "always"
 		setCard(chat, id, map[bool]string{true: "allowed", false: "denied"}[ok])
-		ch <- answer{ok, text}
+		if ch != nil {
+			ch <- answer{ok, text}
+		} else if ok {
+			S.post(chat, Msg{From: "me", Text: "Yes, go ahead: " + strings.TrimSuffix(p.title, "?")})
+			go func() {
+				r := newRun(chat, p.bot, "chat")
+				defer r.cancel()
+				if claim(r, true) == nil {
+					r.work("[The user now said yes to what you left waiting. Make exactly this call again, it goes through once:]\n" + p.title + "\n" + p.what)
+					release(r)
+				}
+			}()
+		}
 	case "secret":
 		name := card.Rule
 		if do != "save" || text == "" {
 			setCard(chat, id, "denied")
-			_, err := userSent(chat, "I'm not giving you "+plainName(name)+".", nil, "", "")
+			_, err := cardSaid(chat, "I'm not giving you "+plainName(name)+".")
 			return err
 		}
 		S.Lock()
@@ -460,11 +746,40 @@ func answerCard(chat, id, do, text string) error {
 		S.save("vault", "keys")
 		S.Unlock()
 		setCard(chat, id, "answered")
-		_, err := userSent(chat, "Saved "+label+" in the vault. Use it as "+name+".", nil, "", "")
+		_, err := cardSaid(chat, "Saved "+label+" in the vault. Use it as "+name+".")
 		return err
+	case "login":
+		filled := do == "login"
+		if filled {
+			var err error
+			if text, err = checkLogin(card, text); err != nil {
+				return err
+			}
+		}
+		waitMu.Lock()
+		ch := waiting[id]
+		waitMu.Unlock()
+		if ch == nil {
+			setCard(chat, id, "expired")
+			return errors.New("that work isn't running anymore. Ask again.")
+		}
+		setCard(chat, id, map[bool]string{true: "answered", false: "denied"}[filled])
+		select {
+		case ch <- answer{filled, text}:
+		default:
+		}
+	case "mac": // go on without the rest
+		waitMu.Lock()
+		ch := waiting[id]
+		waitMu.Unlock()
+		setCard(chat, id, "denied")
+		select {
+		case ch <- answer{}:
+		default: // nobody is waiting anymore
+		}
 	case "ask":
 		setCard(chat, id, "answered")
-		_, err := userSent(chat, text, nil, "", "")
+		_, err := cardSaid(chat, text)
 		return err
 	}
 	return nil
@@ -536,7 +851,7 @@ func (r *Run) reach(d *Device, s Spot, verb string) error {
 	if !private.MatchString(s.Real) {
 		return nil
 	}
-	_, err := r.permit("Open something private"+d.on()+"?", s.Real, "", worry{"danger", "Passwords and keys are kept there."}, "", false)
+	_, err := r.permit("Open something private"+d.on()+"?", s.Real, "", worry{"danger", "Passwords and keys are kept there.", false}, "", false)
 	return err
 }
 
@@ -561,8 +876,39 @@ func (r *Run) tRead(a map[string]any) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if !s.Dir && s.There && picture.MatchString(s.Path) {
+		return r.see(d, s.Path)
+	}
 	from, _ := strconv.Atoi(argStr(a, "from"))
 	return r.at(d, Job{Op: "read", Path: s.Path, From: from})
+}
+
+var picture = regexp.MustCompile(`(?i)\.(jpe?g|png|gif|webp)$`)
+
+// see hands the bot a picture to look at, or it opens every one in an app on the screen and takes a photo of that.
+func (r *Run) see(d *Device, path string) (string, error) {
+	file, err := path, error(nil)
+	if d != nil {
+		if file, err = d.pull(r.ctx, path, os.TempDir()); err != nil {
+			return "", err
+		}
+		defer os.Remove(file)
+	}
+	if i, err := os.Stat(file); err != nil || i.Size() > 30<<20 {
+		return "", errors.Join(err, errors.New("that picture can't be opened, or it's over 30 MB"))
+	}
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return "", err
+	}
+	mt := http.DetectContentType(raw)
+	if raw, mt = shrink(raw, mt); !strings.HasPrefix(mt, "image/") || len(raw) > 4<<20 {
+		return "", errors.New("that isn't a picture I can look at, or it's too big. Make a smaller jpg of it first")
+	}
+	r.mu.Lock()
+	r.pics = append(r.pics, Img{mt, base64.StdEncoding.EncodeToString(raw)})
+	r.mu.Unlock()
+	return "Here it is.", nil
 }
 
 func size(n int64) string {
@@ -674,6 +1020,12 @@ func saveNew(p string, from io.Reader) error {
 
 // ---- commands ----
 
+// Something of the user's that was moved into a temp folder isn't scratch, so then deleting there goes to the check again.
+var (
+	intoTemp = regexp.MustCompile(`(?i)` + start + `(mv|mi|move|move-item)\s[^;|&\n]*(/tmp\b|\$env:te?mp|\$TMPDIR)`)
+	movedTo  sync.Map // by chat, when
+)
+
 func (r *Run) tRun(a map[string]any) (string, error) {
 	cmd := strings.TrimSpace(argStr(a, "cmd"))
 	if cmd == "" {
@@ -702,9 +1054,54 @@ func (r *Run) tRun(a map[string]any) (string, error) {
 		}
 		dir = s.Path
 	}
-	w := weigh(cmd)
+	if intoTemp.MatchString(cmd) {
+		movedTo.Store(r.Chat, time.Now())
+	}
+	into := ""
+	if p := argStr(a, "dir"); p != "" { // from inside a folder with keys, a plain "cat config" is just as bad
+		into = "cd '" + strings.ReplaceAll(p, "'", "") + "'; "
+	}
+	w, does := weighFor(d, into+cmd)
+	if at, ok := movedTo.Load(r.Chat); ok && does == "" && time.Since(at.(time.Time)) < 24*time.Hour && removes.MatchString(cmd) { // not only scratch files in there anymore
+		w, does = weigh(into+cmd), into+cmd
+	}
+	if ownLock(does) {
+		return "", errors.New("what bots are allowed to do is kept in there, so that's off limits. You can read it with a plain cat. The user changes it in Settings, Permissions")
+	}
+	says := into + cmd
+	if does = strings.TrimPrefix(does, into); does != "" {
+		says = does
+	}
+	inside, on := "", argStr(a, "on")
+	S.Lock()
+	much := level(S.bot(r.Bot))
+	S.Unlock()
+	if much == 2 && does != "" { // a script that's only read or searched doesn't run
+		var hides worry
+		if inside, hides = r.insides(on, does, dir); w.kind == "" {
+			w = hides
+		}
+	}
+	say := plainly(says, clip(oneLine(argStr(a, "doing")), 90), onWindows(d))
+	if q, screen, where := r.question(d, does); q.kind != "" {
+		if w.kind == "" || q.hard || q.kind == "buy" || never[q.why] != "" && !w.hard && w.kind != "buy" {
+			w = q
+		}
+		if screen == "" {
+			screen = "What it shows can't be seen from here."
+		}
+		if inside += "\nWhat's on the screen of the program it answers:\n" + screen; much > 0 {
+			more, _ := r.insides(on, screen, where)
+			inside += more
+		}
+		l := strings.Split(screen, "\n")
+		say = answersIt + "\n\n" + strings.Join(l[max(0, len(l)-14):], "\n")
+	}
 	title := map[string]string{"send": "Send this", "buy": "Buy this", "delete": "Delete this for good", "danger": "This one is risky. Run it", "": "Run this"}[w.kind]
-	detail, err := r.permit(title+d.on()+"?", cmd, "run"+d.on()+": "+cmd, w, argStr(a, "ok"), true)
+	if strings.HasPrefix(say, answersIt) {
+		title = "Let it answer this"
+	}
+	detail, err := r.permitAt(title+d.on()+"?", cmd, say, "run"+d.on()+": "+cmd, w, argStr(a, "ok"), true, func() string { return r.project(d, cmd, dir) + r.aims(d, does, dir) + "\n" + inside })
 	if err != nil {
 		return "", err
 	}
@@ -712,6 +1109,9 @@ func (r *Run) tRun(a map[string]any) (string, error) {
 	j.Secs, _ = strconv.Atoi(argStr(a, "seconds"))
 	S.Lock()
 	for name, v := range S.Vault {
+		if k := S.Keys[name]; k != nil && k.Login {
+			continue
+		}
 		if strings.Contains(strings.ToLower(detail), "env:"+strings.ToLower(name)) || strings.Contains(detail, "$"+name) {
 			j.Env[name] = unseal(v)
 			keyFor(name).Used, keyFor(name).By = time.Now().UnixMilli(), r.Bot
@@ -722,6 +1122,9 @@ func (r *Run) tRun(a map[string]any) (string, error) {
 	res, err := r.at(d, j)
 	if detail != cmd {
 		res = "[The user changed the command to: " + detail + "]\n" + res
+	}
+	if l := strings.Split(strings.TrimSpace(res), "\n"); err == nil && seesPane.MatchString(detail) && asksOne.MatchString(strings.Join(l[max(0, len(l)-10):], "\n")) { // said here and not in every bot's instructions, where it costs with each message
+		res += "\n[This waits for an answer, and that's yours to give, not the user's. Read the scripts it names. Then yes for this one time if it fits the job and harms nothing, else no. Never the option that stops it from asking again.]"
 	}
 	return res, err
 }
@@ -740,11 +1143,24 @@ func (r *Run) tWait(a map[string]any) (string, error) {
 	if secs <= 0 || secs > 240 {
 		secs = 240
 	}
+	r.mu.Lock()
+	busy := len(r.going) > 0
+	r.mu.Unlock()
+	if busy { // it left something running to answer the user
+		if r.back(time.Duration(secs) * time.Second) {
+			return "Not everything is finished yet, wait again.", nil
+		}
+		return "It's finished.", nil
+	}
 	check := strings.TrimSpace(argStr(a, "check"))
 	S.Lock()
 	asks := askRule(check)
 	S.Unlock()
-	if check != "" && (asks || weigh(check).kind != "") {
+	d, err := deviceNamed(argStr(a, "on"))
+	if err != nil {
+		return "", err
+	}
+	if w, _ := weighFor(d, check); check != "" && (asks || w.kind != "") {
 		return "", errors.New("check may only look at something, not change or send anything")
 	}
 	end, gap := time.Now().Add(time.Duration(secs)*time.Second), waitGap
@@ -765,7 +1181,7 @@ func (r *Run) tWait(a map[string]any) (string, error) {
 				return "", r.ctx.Err()
 			}
 			r.mu.Lock()
-			said := len(r.pending) > 0
+			said := r.waits()
 			r.mu.Unlock()
 			if said {
 				return "Stopped waiting because the user wrote. It isn't finished yet. " + last, nil
@@ -930,28 +1346,34 @@ func (r *Run) tSkill(a map[string]any) (string, error) {
 }
 
 func (r *Run) tBot(a map[string]any) (string, error) {
-	to, job, role := strings.TrimSpace(argStr(a, "to")), argStr(a, "job"), argStr(a, "role")
+	to, job, label, about := strings.TrimSpace(argStr(a, "to")), argStr(a, "job"), oneLine(argStr(a, "label")), strings.TrimSpace(argStr(a, "instructions"))
 	S.Lock()
 	b := S.botNamed(to)
 	S.Unlock()
-	if b != nil && b.ID == r.Bot && role != "" { // "your job is..." said in the chat
-		if _, err := r.permit("Change my instructions?", clip(role, 8000), "", worry{"self", "I follow these in every message from now on."}, argStr(a, "ok"), false); err != nil {
+	if b != nil && b.ID == r.Bot && about != "" { // "your job is..." said in the chat
+		if _, err := r.permit("Change my instructions?", clip(about, 8000), "", worry{"self", "I follow these in every message from now on.", false}, argStr(a, "ok"), false); err != nil {
 			return "", err
 		}
 		S.Lock()
-		b.WasAbout, b.About = b.About, clip(role, 8000)
+		b.WasAbout, b.About = b.About, clip(about, 8000)
+		if label != "" {
+			b.Role = clip(label, 80)
+		}
 		S.save("bots")
 		S.Unlock()
 		hub.send(map[string]any{"type": "bots"})
 		return "Saved. Tell the user in a few words what you changed.", nil
 	}
 	if b == nil {
-		if role == "" {
+		if label == "" && about == "" {
 			return "", errors.New("no bot called " + to)
+		}
+		if about == "" || label == "" || len(strings.Fields(label)) > 6 {
+			return "", errors.New("a new bot needs both: a label of 1 to 3 words, like Video editor, and instructions: what it does, how, and what it must never do")
 		}
 		S.Lock()
 		me := S.bot(r.Bot)
-		b = &Bot{Name: clip(to, 40), Role: clip(role, 80), Provider: me.Provider, Model: me.Model}
+		b = &Bot{Name: clip(to, 40), Role: clip(label, 80), About: clip(about, 8000), Provider: me.Provider, Model: me.Model}
 		addBot(b)
 		S.Unlock()
 		hub.send(map[string]any{"type": "bots"})
@@ -995,6 +1417,12 @@ func (r *Run) tAsk(a map[string]any) (string, error) {
 
 // ---- results ----
 
+func init() { // Windows and Linux don't always know these
+	for ext, t := range map[string]string{".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".wav": "audio/wav", ".pdf": "application/pdf"} {
+		mime.AddExtensionType(ext, t)
+	}
+}
+
 func fileInfo(p string) (File, error) {
 	st, err := os.Stat(p)
 	if err != nil {
@@ -1008,6 +1436,34 @@ func fileInfo(p string) (File, error) {
 }
 
 var slug = regexp.MustCompile(`[^\p{L}\p{N}]+`)
+
+var fileLink = regexp.MustCompile(`\]\((?:<([^>\n]+)>|((?:file:|~?/|[A-Za-z]:[\\/])[^)\n]*))\)`)
+
+// linked puts the files a reply links to under it, and points the link there: a window can't open a path by itself.
+func (r *Run) linked(text string) (string, []File) {
+	var files []File
+	text = fileLink.ReplaceAllStringFunc(text, func(all string) string {
+		m := fileLink.FindStringSubmatch(all)
+		p := m[1] + m[2]
+		if u, err := url.Parse(p); err == nil && u.Scheme == "file" && u.Path != "" {
+			p = u.Path
+			if len(p) > 2 && p[2] == ':' { // file:///C:/a.txt
+				p = p[1:]
+			}
+		}
+		if _, s, err := r.look("", p); err == nil && (strings.HasPrefix(p, "~") || filepath.IsAbs(p)) {
+			if f, err := fileInfo(s.Path); err == nil {
+				n := slices.IndexFunc(files, func(x File) bool { return x.Path == f.Path })
+				if n < 0 {
+					files, n = append(files, f), len(files)
+				}
+				return fmt.Sprintf("](file:%d)", n)
+			}
+		}
+		return all
+	})
+	return text, files
+}
 
 func (r *Run) tShow(a map[string]any) (string, error) {
 	title, html := argStr(a, "page"), argStr(a, "html")

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -40,7 +41,7 @@ func TestLearn(t *testing.T) {
 	if len(f.reqs) != calls+1 || f.reqs[calls]["model"] != "small" {
 		t.Fatal("wanted one look with the small model", len(f.reqs)-calls)
 	}
-	mem, theirs := memoryFor(b.ID, "shop"), memoryFor(other.ID, "shop")
+	mem, theirs := memoryFor(b.ID, "shop", ""), memoryFor(other.ID, "shop", "")
 	if !strings.Contains(mem, "D:/work") || strings.Contains(mem, "C:/work") || !strings.Contains(mem, "table") || !strings.Contains(mem, "Fridays") {
 		t.Fatal(mem)
 	}
@@ -111,5 +112,52 @@ func TestLibraryAndSkillsBelongToOneBot(t *testing.T) {
 	one.tSkill(map[string]any{"name": "Report", "steps": "mine 2"})
 	if y, _ = two.tSkill(map[string]any{"name": "report"}); y != "for all" || len(S.Skills) != 2 {
 		t.Fatal(y, S.Skills)
+	}
+}
+
+// A memory from another AI: rules go into the instructions, the rest into what this one bot knows, and nothing gets lost on the way.
+func TestBringMemory(t *testing.T) {
+	_, b := setup(t, nil)
+	other := &Bot{Name: "Other", Role: "x"}
+	addBot(other)
+	b.About = "Be kind."
+	long := strings.TrimSpace(strings.Repeat("a long summary of one week ", 50))
+	text := "Sure, here it is:\n\n**RULES**\n- Talk short.\n- Never upload without asking.\n- Be kind.\n\n## FACTS\n1. 3 kids, all in school\n* 2026-09-01: shipped the first game\n- 2 PCs and a Mac\n" + long + "\n```\n"
+	did := bringMemory(b, text)
+	if b.About != "Be kind.\nTalk short.\nNever upload without asking." || b.WasAbout != "Be kind." || did["rules"] != 2 {
+		t.Errorf("%q %v", b.About, did)
+	}
+	var got []string
+	for _, f := range S.Facts {
+		if f.Bot != b.ID || f.Shared || !f.Mine {
+			t.Errorf("%+v", f)
+		}
+		got = append(got, f.Text)
+	}
+	all := strings.Join(got, " ")
+	for _, want := range []string{"3 kids, all in school", "2026-09-01: shipped the first game", "2 PCs and a Mac", long} {
+		if !strings.Contains(all, want) {
+			t.Errorf("lost %q in %q", want, got)
+		}
+	}
+	if strings.Contains(all, "Sure") {
+		t.Error("took the small talk for a fact")
+	}
+	if again := bringMemory(b, "RULES\nTalk short.\nFACTS\n2 pcs and a mac"); again["facts"]+again["rules"] != 0 {
+		t.Error("the same came in twice", again)
+	}
+	if did := bringMemory(nil, "RULES\n- Lives in Kuwait"); did["facts"] != 1 || !S.Facts[len(S.Facts)-1].Shared {
+		t.Error("without a bot it's for all of them", did)
+	}
+	n := len(S.Facts)
+	if did := bringMemory(other, "RULES\n"+strings.Repeat("x", 9000)); other.About != "" || len(S.Facts) == n || did["left"] != 0 {
+		t.Error("too long for the instructions is kept as facts", did)
+	}
+	var many strings.Builder
+	for i := range bringMax + 5 {
+		fmt.Fprintf(&many, "fact number %d\n", i)
+	}
+	if did := bringMemory(other, many.String()); did["facts"] != bringMax || did["left"] != 5 {
+		t.Error("says what it left out", did)
 	}
 }

@@ -2,7 +2,7 @@ import subprocess,os,shutil,re,time,sys
 HERE=os.path.dirname(os.path.abspath(__file__))
 from playwright.sync_api import sync_playwright
 from common import hire
-D='/tmp/hench-e2e'; shutil.rmtree(D,ignore_errors=True); os.makedirs('/tmp/hench-e2e-junk',exist_ok=True)
+D='/tmp/hench-e2e'; shutil.rmtree(D,ignore_errors=True); os.makedirs('/tmp/hench-e2e/junk',exist_ok=True)
 O='/tmp/hench-pics/shots'; shutil.rmtree(O,ignore_errors=True); os.makedirs(O)
 llm=subprocess.Popen([sys.executable,HERE+'/llm.py'])
 app=subprocess.Popen([os.environ.get('HENCH','/tmp/hench')],env={**os.environ,'HENCH_DATA':D},stdout=subprocess.PIPE,text=True)
@@ -33,8 +33,8 @@ try:
     fr.locator('button').click(); g.wait_for_timeout(200); ok('No routine called' in g.inner_text('.note'),'page button names a missing routine')
     g.click('dialog button[title=Close]')
     say('every weekday at 8 tell me what is due'); idle(); shot('routine'); ok(g.locator('.sent').count()==1,'handoff button'); g.click('.tabs >> text=Routines'); g.wait_for_timeout(300); shot('routines'); ok('Morning brief' in g.inner_text('.page'),'routine on its tab'); g.click('.page .switch'); g.wait_for_timeout(400); ok('Paused' in g.inner_text('.page'),'switch pauses routine'); g.click('.page .switch'); g.wait_for_timeout(200); g.click('.tabs >> text=Chat'); g.wait_for_timeout(300); g.click('.pill >> text=Bot settings'); shot('page-settings'); ok('token' not in g.inner_text('body').lower(),'no tokens on show'); g.click('.subs >> text=Knows'); shot('page-knowledge'); ok('Likes the brief' in g.inner_text('.page'),'memory on the page'); g.keyboard.press('Escape'); g.wait_for_timeout(200); ok(g.locator('.page').count()==0,'Esc closes the page')
-    say('tidy up the junk folder'); g.wait_for_selector('.card.open .w',timeout=8000); shot('approve2'); ok(os.path.exists('/tmp/hench-e2e-junk'),'nothing deleted before OK'); ok(g.locator('.card.open >> text=Always allow').count()==0,'no always-allow for deleting');
-    g.click('.card.open button.go'); idle(); shot('tidied'); ok(not os.path.exists('/tmp/hench-e2e-junk'),'deleted after OK')
+    say('tidy up the junk folder'); g.wait_for_selector('.card.open .w',timeout=8000); shot('approve2'); ok(os.path.exists('/tmp/hench-e2e/junk'),'nothing deleted before OK'); ok(g.locator('.card.open >> text=Always allow').count()==0,'no always-allow for deleting');
+    g.click('.card.open button.go'); idle(); shot('tidied'); ok(not os.path.exists('/tmp/hench-e2e/junk'),'deleted after OK')
     say('ask me a question'); g.wait_for_selector('.card.open.ask'); shot('ask'); g.click('.card.open >> text=75%'); g.wait_for_timeout(600); idle(); ok('75%' in g.inner_text('.log') and 'Got it' in g.inner_text('.log'),'question answered')
     say('show me code'); idle(); shot('code')
     say('slow please'); g.wait_for_timeout(900); g.press('.comp textarea','Escape'); idle(); ok('Stopped.' in g.inner_text('.log'),'stop works')
@@ -49,7 +49,7 @@ try:
     g.keyboard.press('Control+n'); g.wait_for_timeout(300); g.fill('.maker input','Zed'); shot('maker'); g.click('.maker button.go'); g.wait_for_timeout(500); ok('Zed' in g.inner_text('.pill') and "What should I be good at" in g.inner_text('.log'),'new bot opens and asks for its job'); g.keyboard.press('Control+Shift+M'); g.wait_for_timeout(300); shot('apps'); g.fill('.apps input','git'); g.wait_for_timeout(200); ok(g.locator('.app b').all_inner_texts()[:2]==['GitHub','GitLab'],'app search'); shot('apps-search'); g.click('.apps >> text=Bot templates'); shot('templates'); g.click('.apps .cast >> text=Noggin'); g.click('.maker button.go'); g.wait_for_timeout(500); ok('Noggin' in g.inner_text('.pill') and 'Tutor' in g.inner_text('.pill'),'template bot')
     g.keyboard.press('Control+Shift+N'); g.fill('dialog input','Study team'); g.click('dialog .cast button >> nth=0'); g.click('dialog .cast button >> nth=1'); shot('group'); g.click('dialog >> text=Create'); g.wait_for_timeout(400); 
     g.type('.comp textarea','@s'); g.wait_for_timeout(200); shot('mention'); g.keyboard.press('Enter'); g.keyboard.type('hello there'); g.keyboard.press('Enter'); idle(); shot('groupchat'); ok(g.locator('.msg.ing').count()>=1,'group answer')
-    for t in ['general','account','models','bot','rules','vault','keys']:
+    for t in ['general','updates','models','bot','rules','vault','keys']:
         g.evaluate(f"import('/forms.js').then(m=>m.settings('{t}'))"); shot('set-'+t); g.click('dialog .closer')
     g.click('.rail .tile >> nth=0'); g.wait_for_timeout(300); g.click('.tabs >> text=Routines'); g.click('[aria-label="Edit Morning brief"]'); shot('routine-edit'); g.click('dialog >> text=On change'); shot('routine-watch'); g.click('dialog >> text=Cancel'); g.click('.tabs >> text=Chat')
     g.click('.rail .tile >> nth=1',button='right'); shot('menu'); g.keyboard.press('Escape'); ok(g.locator('.panel').count()==0,'no side')

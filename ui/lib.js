@@ -42,6 +42,7 @@ export function icon(name) {
   return e
 }
 export const ib = (name, label, onclick, cls = '') => $('button', { cls: 'ico ' + cls, title: label, 'aria-label': label, type: 'button', onclick: go(onclick) }, icon(name))
+export const REPO = 'https://github.com/carbongotfound/hench'
 export const btn = (text, onclick, cls = '') => $('button', { cls: 'btn ' + cls, type: 'button', onclick: go(onclick) }, text)
 
 // ---- time ----
@@ -52,6 +53,7 @@ export function day(t) {
 }
 export const when = t => day(t) === 'Today' ? hm(t) : day(t) + ' ' + hm(t)
 export const num = n => n < 1000 ? String(n) : n < 1e6 ? (n / 1e3).toFixed(n < 1e4 ? 1 : 0) + 'k' : (n / 1e6).toFixed(1) + 'M'
+export const ver = v => v.replace('-beta.', ' BETA ')
 export const size = n => n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB'
 
 // ---- markdown, straight to DOM nodes so nothing a bot writes can become live HTML ----
@@ -59,7 +61,7 @@ const openLink = href => go(e => { e.preventDefault(); return api('open', { text
 const withIcon = (u, text) => { const i = site(u), [first] = text.split(' ', 1); return i ? [$('span', { cls: 'nb' }, i, first), text.slice(first.length)] : [text] } // the icon never ends up alone on a line
 const site = u => { const h = /^https?:\/\/([a-z0-9.-]+)(?=[/?#]|$)/i.exec(u)?.[1]; return h && $('img', { cls: 'site', alt: '', loading: 'lazy', onerror: e => e.target.remove(), src: '/api/icon?d=' + h.toLowerCase() }) }
 function inline(s) {
-  const out = [], re = /(`+)([\s\S]+?)\1|\*\*([\s\S]+?)\*\*|__(?=\S)([\s\S]+?)__(?!\w)|~~([\s\S]+?)~~|(?<![\w*])\*(?=[^\s*])([^*\n]*[^\s*])\*(?!\w)|(?<![\w_])_(?=[^\s_])([^_\n]*[^\s_])_(?!\w)|\[([^\]\n]+)\]\((https?:[^)\s]+|mailto:[^)\s]+|hench:[a-z]+)\)|(https?:\/\/[^\s<>"')\]]*[^\s<>"')\].,;:!?])/
+  const out = [], re = /(`+)([\s\S]+?)\1|\*\*([\s\S]+?)\*\*|__(?=\S)([\s\S]+?)__(?!\w)|~~([\s\S]+?)~~|(?<![\w*])\*(?=[^\s*])([^*\n]*[^\s*])\*(?!\w)|(?<![\w_])_(?=[^\s_])([^_\n]*[^\s_])_(?!\w)|\[([^\]\n]+)\]\((https?:[^)\s]+|mailto:[^)\s]+|hench:[a-z]+)\)|(https?:\/\/[^\s<>"')\]]*[^\s<>"')\].,;:!?])|\[([^\]\n]+)\]\((<[^>\n]+>|(?:file:|~?\/|[A-Za-z]:[\\/])[^)\n]*)\)/
   while (s) {
     const m = re.exec(s)
     if (!m) { out.push(s); break }
@@ -70,6 +72,9 @@ function inline(s) {
     else if (m[6] || m[7]) out.push($('em', {}, inline(m[6] || m[7])))
     else if (m[8] && m[9].startsWith('hench:')) out.push($('a', { cls: 'place', href: '#', onclick: go(e => { e.preventDefault(); document.dispatchEvent(new CustomEvent('place', { detail: m[9].slice(6) })) }) }, $('span', { cls: 'nb' }, icon('gear'), m[8].split(' ', 1)[0]), m[8].slice(m[8].split(' ', 1)[0].length))) // a place in Hench itself
     else if (m[8]) out.push($('a', { href: m[9], title: m[9], onclick: openLink(m[9]) }, ...withIcon(m[9], m[8])))
+    else if (/^<(https?|mailto):\S+>$/.test(m[12])) out.push($('a', { href: m[12].slice(1, -1), title: m[12].slice(1, -1), onclick: openLink(m[12].slice(1, -1)) }, ...withIcon(m[12].slice(1, -1), m[11])))
+    else if (/^file:\d+$/.test(m[12])) out.push($('a', { href: '#', 'data-file': m[12].slice(5) }, m[11])) // a file under this message, msgView opens it
+    else if (m[12]) out.push($('span', { title: m[12].replace(/^<|>$/g, '') }, m[11])) // a file that's gone, or on another computer
     else out.push($('a', { href: m[10], onclick: openLink(m[10]) }, m[10].replace(/^https?:\/\/(www\.)?/, '')))
     s = s.slice(m.index + m[0].length)
   }
@@ -163,7 +168,7 @@ export function menu(x, y, items) {
     $('button', { cls: i[3] || '', role: 'menuitem', onclick: go(() => { m.hidePopover(); return i[2]() }) }, icon(i[0]), i[1])))
   m.addEventListener('toggle', e => { if (e.newState === 'closed') m.remove() })
   // Not popover: 'auto', which on a Mac counts letting go of the right button as a click outside.
-  const shut = e => { if (!m.contains(e.target)) { m.remove(); removeEventListener('pointerdown', shut, true); removeEventListener('blur', shut) } }
+  const shut = e => { if (e.type === 'blur' || !m.contains(e.target)) { m.remove(); removeEventListener('pointerdown', shut, true); removeEventListener('blur', shut) } }
   addEventListener('pointerdown', shut, true)
   addEventListener('blur', shut)
   m.addEventListener('keydown', e => {

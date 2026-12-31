@@ -129,7 +129,7 @@ export function frame(look, p) {
     const body = at(y, x) === 1
     out[y][x] = !body ? 'D' : at(y + 1, x) !== 1 || !at(y, x + 1) && at(y - 1, x) ? 'D' : (!at(y - 1, x) || !at(y - 1, x - 1)) && x < mid + 1 ? 'L' : 'B'
   }
-  const put = (y, x, c) => { if (y >= 0 && y < G && x >= 0 && x < G) out[y][x] = c }
+  const put = (y, x, c) => { if (y >= 0 && y < G && x >= 0 && x < G) out[y][x] = c; else cut++ }
   const stamp = (rows, y, x) => rows.forEach((r, i) => [...r].forEach((c, j) => c !== '.' && put(y + i, x + j, c)))
 
   // face. It leans with the row it's on
@@ -292,9 +292,8 @@ function tick() {
     if (still.matches) { s.n = 0; s.bit = null; s.draw(false); continue }
     if (s.bit && ++s.at >= BITS[s.bit][0]) s.bit = null
     if (s.blink > 0) s.blink--
-    const moving = big && document.hasFocus() // the big one keeps breathing while you're here
-    s.draw(moving)
-    on ||= moving || act !== 'idle' || !!s.bit || s.blink > 0
+    s.draw(big) // the big one keeps breathing, also while you work in another window next to it
+    on ||= big || act !== 'idle' || !!s.bit || s.blink > 0
   }
   if (!on || document.hidden) { if (++quiet > 3) { clearInterval(timer); timer = quiet = 0 } } else quiet = 0
 }
@@ -303,7 +302,7 @@ setInterval(() => {
   if (document.hidden || still.matches) return
   const calm = [...pets].filter(s => s.views.size && s.act === 'idle' && !s.bit), s = calm[Math.random() * calm.length | 0]
   if (!s) return
-  if (document.hasFocus() && Math.random() < .3) s.play(['look', 'look', 'hop', 'stretch', 'shuffle', 'dance'][Math.random() * 6 | 0])
+  if (Math.random() < .3) s.play(['look', 'look', 'hop', 'stretch', 'shuffle', 'dance'][Math.random() * 6 | 0])
   else s.blink = 1
   kick()
 }, 1400)

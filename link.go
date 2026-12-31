@@ -265,7 +265,15 @@ func meshAddrs() []string {
 
 // network tells the user which of the two is on here, so they don't have to go and look.
 func network(v in) (any, error) {
-	out := map[string][]string{"tailscale": {}, "meshnet": {}}
+	if v.Do == "start" {
+		return startMesh(v.ctx, v.Text)
+	}
+	out := map[string][]string{"tailscale": {}, "meshnet": {}, "has": {}} // has: what's installed, so it can be started
+	for _, which := range []string{"tailscale", "meshnet"} {
+		if meshApp(which) != "" || which == "tailscale" && findCLI(which) != "" {
+			out["has"] = append(out["has"], which)
+		}
+	}
 	ctx, cancel := context.WithTimeout(v.ctx, 4*time.Second)
 	defer cancel()
 	ours := ""
@@ -283,6 +291,65 @@ func network(v in) (any, error) {
 		out[via] = append(out[via], a)
 	}
 	return out, nil
+}
+
+// meshApp is where the app of one of the two is, if it's installed.
+var meshApp = func(which string) string {
+	p := map[string]string{"darwin tailscale": "/Applications/Tailscale.app", "darwin meshnet": "/Applications/NordVPN.app",
+		"windows tailscale": filepath.Join(os.Getenv("ProgramFiles"), "Tailscale", "tailscale-ipn.exe"), "windows meshnet": filepath.Join(os.Getenv("ProgramFiles"), "NordVPN", "NordVPN.exe")}[runtime.GOOS+" "+which]
+	if _, err := os.Stat(p); p == "" || err != nil {
+		return ""
+	}
+	return p
+}
+
+// startMesh opens the app and says what's still to do. Only Tailscale can also be switched on from here, NordVPN has no way for Meshnet.
+func startMesh(ctx context.Context, which string) (any, error) {
+	name := map[string]string{"tailscale": "Tailscale", "meshnet": "NordVPN"}[which]
+	if name == "" {
+		return nil, errors.New("there's nothing called " + which)
+	}
+	app, bin := meshApp(which), ""
+	if which == "tailscale" {
+		bin = findCLI(which)
+	}
+	if app == "" && bin == "" {
+		return nil, errors.New(name + " isn't installed on this computer")
+	}
+	if app != "" {
+		c := exec.Command(app)
+		if runtime.GOOS == "darwin" {
+			c = exec.Command("open", "-a", app)
+		}
+		if err := c.Start(); err != nil {
+			return nil, fmt.Errorf("%s didn't open: %w", name, err)
+		}
+		go c.Wait()
+	}
+	if which == "meshnet" {
+		return map[string]string{"say": "NordVPN is opening. If it stays off here, switch Meshnet on in there."}, nil
+	}
+	if bin == "" {
+		return map[string]string{"say": "Tailscale is opening. If it stays off here, connect it from its icon."}, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	for ctx.Err() == nil { // the app needs a moment before it listens
+		c := exec.CommandContext(ctx, bin, "up", "--timeout=8s") // nothing else, so it keeps the settings it had
+		quiet(c)
+		out, err := c.CombinedOutput()
+		if err == nil {
+			return map[string]string{"say": "Tailscale is on."}, nil
+		}
+		if strings.Contains(string(out), "https://login.") {
+			return nil, errors.New("Tailscale wants you to sign in first. Do that in its app")
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(1500 * time.Millisecond):
+		}
+	}
+	return nil, errors.New("Tailscale didn't come on. Try it from its icon")
 }
 
 var meshPort = linkPort

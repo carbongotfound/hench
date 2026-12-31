@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -45,6 +46,7 @@ type Req struct {
 	Effort string
 	MCP    string // URL the CLI engines call back for tools
 	Dir    string
+	Live   func(send func(text string) bool) // gets the way to say something while it works. That's false once it's too late
 }
 
 type Res struct {
@@ -58,6 +60,7 @@ type Res struct {
 type Sink struct {
 	Delta func(string)
 	Say   func(string)
+	Reads func() // the AI starts on the next answer, with everything it got so far
 }
 
 var web = &http.Client{Timeout: 15 * time.Minute}
@@ -589,10 +592,38 @@ func claudeCLI(ctx context.Context, r Req, sink Sink) (Res, error) {
 
 	var out Res
 	var fail string
-	err = runCLI(ctx, bin, args, r.Dir, append(in, '\n'), []string{"ENABLE_TOOL_SEARCH=false", "MCP_TOOL_TIMEOUT=3600000", "MCP_TIMEOUT=20000",
+	asks := false
+	var feed io.Reader = bytes.NewReader(append(in, '\n'))
+	enough := func() {}
+	if r.Live != nil { // what the user writes meanwhile goes in the same way as the first message, so it's really theirs and not a line in a tool's result
+		pr, pw := io.Pipe()
+		var mu sync.Mutex
+		over := false
+		feed = open{pr, pw}
+		enough = func() {
+			mu.Lock()
+			defer mu.Unlock()
+			over = true
+			pw.Close() // what's in there already still gets its answer
+		}
+		defer enough()
+		go pw.Write(append(in, '\n'))
+		r.Live(func(text string) bool {
+			mu.Lock()
+			defer mu.Unlock()
+			b, _ := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": []map[string]any{{"type": "text", "text": text}}}})
+			if over {
+				return false
+			}
+			_, err := pw.Write(append(b, '\n'))
+			return err == nil
+		})
+	}
+	err = runCLI(ctx, bin, args, r.Dir, feed, []string{"ENABLE_TOOL_SEARCH=false", "MCP_TOOL_TIMEOUT=3600000", "MCP_TIMEOUT=20000",
 		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "DISABLE_AUTOUPDATER=1"}, func(line []byte) {
 		var e struct {
 			Type    string `json:"type"`
+			Status  string `json:"status"`
 			IsError bool   `json:"is_error"`
 			Result  string `json:"result"`
 			Event   struct {
@@ -619,7 +650,15 @@ func claudeCLI(ctx context.Context, r Req, sink Sink) (Res, error) {
 		switch e.Type {
 		case "rate_limit_event":
 			planFrom(line)
+		case "system":
+			if e.Status == "requesting" && sink.Reads != nil { // what comes in from now on it only sees the next time
+				asks = true
+				sink.Reads()
+			}
 		case "stream_event":
+			if e.Event.Type == "message_start" && sink.Reads != nil && !asks {
+				sink.Reads()
+			}
 			if e.Event.Delta.Type == "text_delta" {
 				sink.Delta(e.Event.Delta.Text)
 			}
@@ -634,7 +673,8 @@ func claudeCLI(ctx context.Context, r Req, sink Sink) (Res, error) {
 			}
 		case "result":
 			u := e.Usage
-			out.Usage = Usage{In: u.In + u.Read + u.Write, Cached: u.Read, Out: u.Out, Calls: max(1, e.Turns)}
+			out.Usage.add(Usage{In: u.In + u.Read + u.Write, Cached: u.Read, Out: u.Out, Calls: max(1, e.Turns)})
+			enough()
 			if e.IsError {
 				fail = e.Result
 				if fail == "" {
@@ -703,7 +743,7 @@ func codexRun(ctx context.Context, r Req, sink Sink, diet []string) (Res, error)
 	args = append(args, "-")
 	var out Res
 	var fail string
-	err = runCLI(ctx, bin, args, r.Dir, []byte(prompt), nil, func(line []byte) {
+	err = runCLI(ctx, bin, args, r.Dir, strings.NewReader(prompt), nil, func(line []byte) {
 		var e struct {
 			Type    string `json:"type"`
 			Message string `json:"message"`
@@ -744,11 +784,19 @@ func codexRun(ctx context.Context, r Req, sink Sink, diet []string) (Res, error)
 	return out, err
 }
 
-func runCLI(ctx context.Context, bin string, args []string, dir string, in []byte, env []string, line func([]byte)) error {
+// open is an input that stays open while the program works.
+type open struct {
+	io.Reader
+	w *io.PipeWriter
+}
+
+func (o open) Close() error { return o.w.Close() }
+
+func runCLI(ctx context.Context, bin string, args []string, dir string, in io.Reader, env []string, line func([]byte)) error {
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), env...)
-	cmd.Stdin = bytes.NewReader(in)
+	cmd.Stdin = in
 	var errs tail
 	cmd.Stderr = &errs
 	quiet(cmd)
@@ -770,6 +818,9 @@ func runCLI(ctx context.Context, bin string, args []string, dir string, in []byt
 		if err != nil {
 			break
 		}
+	}
+	if c, ok := in.(io.Closer); ok {
+		c.Close() // or Wait would wait for more of it
 	}
 	err = cmd.Wait()
 	if ctx.Err() != nil {

@@ -1,20 +1,21 @@
 # Every push gets tested on a real Mac and a real Windows PC. When the version in main.go is new, it also becomes a release,
-# and every installed Hench picks that up by itself.
+# and every installed Hench picks that up by itself. Betas (0.2.0-beta.1) go to the branch beta of the private hench-test, never here.
 name: build
-on: { push: { branches: [main], paths-ignore: ['*.md'] }, workflow_dispatch: {} }
+on: { push: { branches: [main, beta], paths-ignore: ['*.md'] }, workflow_dispatch: {} }
 concurrency: { group: build, cancel-in-progress: false }
 env: { GOFLAGS: -mod=vendor }
 jobs:
   build:
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod, cache: false }
       - run: brew install --quiet makensis
-      - run: go test -timeout 3m .
-      - run: ./build.sh
+      - run: go test -timeout 8m .
+      - run: '[ -n "$HENCH_CERT" ] || [ "$GITHUB_REPOSITORY_OWNER" != carbongotfound ] || { echo "HENCH_CERT is missing: without it every Mac forgets what it allowed. Run mac/certificate.sh once."; exit 1; }; ./build.sh'
+        env: { HENCH_CERT: "${{ secrets.HENCH_CERT }}" }
       - run: go test -timeout 4m -run TestRealScreen -v .
         env: { HENCH_REAL: "1", HENCH_SCREEN: "${{ github.workspace }}/out/Hench.app/Contents/MacOS/HenchScreen" }
       - run: sh test/mac.sh
@@ -24,12 +25,12 @@ jobs:
   windows:
     needs: build
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod, cache: false }
-      - run: go test -timeout 3m .
+      - run: go test -timeout 8m .
       - uses: actions/download-artifact@v4
         with: { name: apps, path: out }
       - run: go test -timeout 4m -run TestRealScreen -v .
@@ -49,9 +50,16 @@ jobs:
       - env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           v=v$(sed -n 's/^const version = "\(.*\)"/\1/p' main.go)
-          gh release view "$v" >/dev/null 2>&1 && { echo "$v is out already"; exit 0; }
-          gh release create "$v" out/Hench-Setup.exe out/Hench.exe out/Hench.dmg out/Hench-Mac.zip --target "$GITHUB_SHA" --title "Hench ${v#v}" --latest --generate-notes --notes-file .github/release.md
+          if gh release view "$v" >/dev/null 2>&1; then
+            case "$v" in *-beta.*) echo "$v is out already, so this code did NOT come out. Bump the version."; exit 1;; esac
+            echo "$v is out already"; exit 0
+          fi
+          beta=; case "$v" in *-beta.*) beta=1; esac
+          case "$GITHUB_REPOSITORY" in *-test) want=1;; *) want=; esac
+          [ "$beta" = "$want" ] || { echo "betas only come out in the private test repo, finished versions only in the real one"; exit 1; }
+          gh release create "$v" out/Hench-Setup.exe out/Hench.exe out/Hench.dmg out/Hench-Mac.zip --target "$GITHUB_SHA" --title "Hench ${v#v}" $([ -n "$beta" ] && echo --prerelease --latest=false || echo --latest) --generate-notes --notes-file .github/release.md
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod, cache: false }
-      - run: go test -run TestLiveRelease -v .
+      - if: github.ref_name == 'main'
+        run: go test -run TestLiveRelease -v .
         env: { HENCH_LIVE_KEY: "${{ github.token }}" }

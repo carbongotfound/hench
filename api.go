@@ -140,7 +140,7 @@ func notify(b *Bot, chat, text, sound string) {
 	if !on || hub.watching(chat) {
 		return
 	}
-	text = clip(strings.Join(strings.Fields(text), " "), 180)
+	text = clip(strings.Join(strings.Fields(strings.NewReplacer("**", "", "`", "").Replace(text)), " "), 180)
 	if last == "" || !tell(last, map[string]string{"op": "toast", "title": name, "text": text, "chat": chat}) { // only where the user was last, so three computers don't ring at once
 		toast(name, text, chat)
 	}
@@ -208,6 +208,8 @@ func routes() *http.ServeMux {
 	get("/api/state", func(q *http.Request) (any, error) { return state(callerOf(q).dev), nil })
 	get("/api/here", here)
 	do("/api/here", setHere)
+	do("/api/screens", screens)
+	do("/api/watch", watch)
 	do("/api/join", join)
 	do("/api/leave", leave)
 	do("/api/find", findHosts)
@@ -242,7 +244,7 @@ func routes() *http.ServeMux {
 		}
 		S.Lock()
 		if b := S.bot(v.Chat); b != nil {
-			b.Draft = ""
+			b.Draft, b.Attached = "", nil
 			S.save("bots")
 		}
 		S.Unlock()
@@ -252,7 +254,7 @@ func routes() *http.ServeMux {
 		S.Lock()
 		defer S.Unlock()
 		if b := S.bot(v.Chat); b != nil {
-			b.Draft = clip(v.Text, 20000)
+			b.Draft, b.Attached = clip(v.Text, 200000), v.Files
 			S.save("bots")
 		}
 		return nil, nil
@@ -297,16 +299,7 @@ func routes() *http.ServeMux {
 		S.Lock()
 		defer S.Unlock()
 		if v.Do == "import" {
-			n := 0
-			for _, l := range strings.Split(v.Text, "\n") {
-				l = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(l), "-*•0123456789.) "))
-				if len(l) > 3 && !strings.HasPrefix(l, "```") && !strings.HasPrefix(l, "#") && n < 300 {
-					S.Facts = append(S.Facts, Fact{ID: newID(), Text: clip(l, 500), T: time.Now().UnixMilli(), Shared: v.On, Bot: v.Chat, Mine: true})
-					n++
-				}
-			}
-			S.save("facts")
-			return n, nil
+			return bringMemory(S.bot(v.Chat), v.Text), nil
 		}
 		for i, f := range S.Facts {
 			if f.ID == v.ID {
@@ -408,7 +401,7 @@ func handler(mux http.Handler) http.Handler {
 
 // openable files start in their own program. Anything else, above all programs and scripts, is only shown in its folder.
 var openable = map[string]bool{".pdf": true, ".txt": true, ".md": true, ".csv": true, ".json": true, ".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true,
-	".docx": true, ".xlsx": true, ".pptx": true, ".html": true, ".mp4": true, ".mp3": true, ".wav": true, ".zip": true}
+	".docx": true, ".xlsx": true, ".pptx": true, ".html": true, ".mp4": true, ".mov": true, ".m4v": true, ".webm": true, ".mkv": true, ".m4a": true, ".mp3": true, ".wav": true, ".zip": true}
 
 func same(a, b string) bool { return b != "" && subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
 
@@ -583,8 +576,8 @@ func library(q *http.Request) (any, error) {
 				kind := "file"
 				if f.Page != "" {
 					kind = "page"
-				} else if strings.HasPrefix(f.Mime, "image/") {
-					kind = "image"
+				} else if t, _, _ := strings.Cut(f.Mime, "/"); t == "image" || t == "video" {
+					kind = t
 				}
 				out = append(out, map[string]any{"kind": kind, "name": f.Name, "page": f.Page, "size": f.Size, "t": m.T, "id": m.ID, "n": n})
 			}
@@ -606,6 +599,9 @@ func msgFile(chat, id string, n int) (File, error) {
 	if m := S.log(chat).idx[id]; m != nil && n >= 0 && n < len(m.Files) {
 		return m.Files[n], nil
 	}
+	if b := S.bot(chat); b != nil && id == "draft" && n >= 0 && n < len(b.Attached) {
+		return b.Attached[n], nil
+	}
 	return File{}, errors.New("no such file")
 }
 
@@ -623,7 +619,11 @@ func serveFile(w http.ResponseWriter, q *http.Request) {
 		path = f.Path
 	}
 	// Whatever a bot made runs walled off: no network, no cookies, no access to Hench.
-	w.Header().Set("Content-Security-Policy", "sandbox allow-scripts allow-forms; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data:")
+	if strings.EqualFold(filepath.Ext(path), ".pdf") { // the browser's PDF viewer refuses to run in a sandbox, and has its own
+		w.Header().Set("Content-Type", "application/pdf")
+	} else {
+		w.Header().Set("Content-Security-Policy", "sandbox allow-scripts allow-forms; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data:")
+	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Name", url.QueryEscape(filepath.Base(path)))
 	if q.FormValue("save") != "" {
@@ -1021,7 +1021,7 @@ func saveConfig(v in) (any, error) {
 	if _, ok := v.Set["rules"]; ok {
 		S.Cfg.Rules = nil
 	}
-	if err := patch(v.Set, &S.Cfg, "user theme accent default rules review screen dayCap autostart notify searchKey ready"); err != nil {
+	if err := patch(v.Set, &S.Cfg, "user theme accent default rules review free screen dayCap autostart notify beta searchKey ready"); err != nil {
 		return nil, err
 	}
 	switch k := S.Cfg.SearchKey; {
@@ -1062,7 +1062,7 @@ func providerAction(v in) (any, error) {
 		p.Key = unseal(p.Key)
 		ctx, cancel := context.WithTimeout(v.ctx, 90*time.Second)
 		defer cancel()
-		res, err := ask(ctx, p, Req{System: "Reply with one word.", Msgs: []LMsg{{Role: "user", Text: "Say ready."}}, Dir: os.TempDir()}, Sink{func(string) {}, func(string) {}})
+		res, err := ask(ctx, p, Req{System: "Reply with one word.", Msgs: []LMsg{{Role: "user", Text: "Say ready."}}, Dir: os.TempDir()}, Sink{Delta: func(string) {}, Say: func(string) {}})
 		if err != nil {
 			return nil, err
 		}

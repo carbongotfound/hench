@@ -6,6 +6,7 @@ import (
 	"archive/zip"
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -120,7 +121,7 @@ func TestLink(t *testing.T) {
 		t.Fatal(string(b))
 	}
 	script := []struct{ say, tool, args string }{
-		{"list", "run", `{"cmd":"echo $HOME; cat here.txt # git push","on":"Windows PC"}`},
+		{"list", "run", `{"cmd":"echo $HOME; cat here.txt; git push 2>/dev/null || true","on":"Windows PC"}`},
 		{"note", "write", `{"path":"note.txt","text":"from the mini","on":"windows pc"}`},
 		{"fetch", "copy", `{"path":"~/here.txt","on":"Windows PC","to":"Mac mini"}`},
 		{"give", "copy", `{"path":"~/Downloads/here.txt","to":"Windows PC","dest":"~/copied.txt"}`},
@@ -269,6 +270,8 @@ func TestLink(t *testing.T) {
 	}
 
 	// off switch, new name, and getting unlinked
+	win.until("/api/chat/"+old, `"text":"hi"`) // or the next message lands in the middle of this job
+	win.do("stop", map[string]any{"chat": old})
 	win.do("here", map[string]any{"set": map[string]any{"noBots": true}})
 	ask("list", "switched off bot access", 1)
 	win.do("here", map[string]any{"set": map[string]any{"noBots": false, "name": "Gaming rig"}})
@@ -384,5 +387,38 @@ func TestMoveStaysInside(t *testing.T) {
 	m := S.log("aa11").msgs[0]
 	if n != 1 || len(m.Files) != 1 || m.Files[0].Path != filepath.Join(S.dir, "files", "aa11", "ok.txt") {
 		t.Fatal(n, m.Files)
+	}
+}
+
+// Turning on what the link runs over, with a stand-in for Tailscale.
+func TestStartsTheNetwork(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in is a shell script")
+	}
+	setup(t, func(int, string) (string, [][2]string) { return "", nil })
+	was := meshApp
+	defer func() { meshApp = was }()
+	meshApp = func(string) string { return "" }
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "tailscale")
+	t.Setenv("HENCH_TAILSCALE", bin)
+	put := func(s string) { os.WriteFile(bin, []byte("#!/bin/sh\necho \"$@\" >> "+dir+"/ran\n"+s), 0755) }
+	put(`[ "$1" = ip ] && exit 1; [ $(grep -c up ` + dir + `/ran) -gt 1 ] || { echo "not running yet"; exit 1; }`)
+	r, err := startMesh(context.Background(), "tailscale")
+	if ran, _ := os.ReadFile(dir + "/ran"); err != nil || r.(map[string]string)["say"] != "Tailscale is on." || string(ran) != "up --timeout=8s\nup --timeout=8s\n" {
+		t.Fatal(r, err, string(ran))
+	}
+	put(`echo "To authenticate, visit: https://login.tailscale.com/a/1"; exit 1`)
+	if _, err := startMesh(context.Background(), "tailscale"); err == nil || !strings.Contains(err.Error(), "sign in") {
+		t.Fatal(err)
+	}
+	for _, which := range []string{"meshnet", "/bin/sh", ""} {
+		if _, err := startMesh(context.Background(), which); err == nil {
+			t.Error("started", which)
+		}
+	}
+	n, err := network(in{ctx: context.Background()})
+	if has := n.(map[string][]string)["has"]; err != nil || len(has) != 1 || has[0] != "tailscale" {
+		t.Fatal(n, err)
 	}
 }

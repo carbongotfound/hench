@@ -14,10 +14,10 @@ const (
 )
 
 var (
-	helpTab  = regexp.MustCompile(`(?m)^  (\w+): \['\w+', '([^']+)', `)                                                                    // a tab in TABS, forms.js
-	helpPage = regexp.MustCompile(`(?m)^  const (settings|knowledge|routines) = \(\) => `)                                                 // a page of one bot, page.js
-	helpPart = regexp.MustCompile(`(?:^|[^\w.])(gr|ln)\($`)                                                                                // what the words that follow are for
-	helpBot  = map[string][2]string{"settings": {"setup", "Setup"}, "knowledge": {"knows", "Knows"}, "routines": {"routines", "Routines"}} // its code name to its link and title
+	helpTab  = regexp.MustCompile(`(?m)^  (\w+): \['\w+', '([^']+)', `)                                                                                                                             // a tab in TABS, forms.js
+	helpPage = regexp.MustCompile(`(?m)^  const (settings|knowledge|routines|usage) = \(\) => `)                                                                                                    // a page of one bot, page.js
+	helpPart = regexp.MustCompile(`(?:^|[^\w.])(gr|ln)\($`)                                                                                                                                         // what the words that follow are for
+	helpBot  = map[string][2]string{"settings": {"setup", "Bot settings, Setup"}, "knowledge": {"knows", "Bot settings, Knows"}, "routines": {"routines", "Routines"}, "usage": {"usage", "Usage"}} // its code name to its link and title
 )
 
 // spoken gives the words people see in a piece of the code: settings as a list, with their explanations and choices behind them.
@@ -125,7 +125,7 @@ func help(word string) string {
 		fmt.Fprintf(&s, "\n# [Settings, %s](hench:%s)\n%s\n", m[1], m[0], spoken(body))
 	})
 	pieces(between(code("page.js"), "export function botPage(", "\n  return "), helpPage, func(m []string, body string) {
-		fmt.Fprintf(&s, "\n# One bot: [Bot settings, %s](hench:%s)\n%s\n", helpBot[m[0]][1], helpBot[m[0]][0], spoken(body))
+		fmt.Fprintf(&s, "\n# In a bot's window: [%s](hench:%s)\n%s\n", helpBot[m[0]][1], helpBot[m[0]][0], spoken(body))
 	})
 	fmt.Fprintf(&s, "\n# [Connect apps](hench:apps), also [Skills](hench:skills) and [Bot templates](hench:templates)\n%s\n", spoken(between(code("apps.js"), "\nconst APPS = ", "\nexport function skill(")))
 

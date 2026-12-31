@@ -3,6 +3,15 @@
 import Cocoa
 import WebKit
 
+/// With another app in front, macOS keeps the first click for itself. On the lineup it counts, so one click is always enough. Not below it, where a button may send or allow something.
+final class Page: WKWebView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        guard let event else { return false }
+        let p = convert(event.locationInWindow, from: nil)
+        return (isFlipped ? p.y : bounds.height - p.y) < 172 // .rail in app.css
+    }
+}
+
 final class Window: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandler, WKUIDelegate, WKNavigationDelegate, WKDownloadDelegate {
     let url: URL
     var window: NSWindow!
@@ -15,7 +24,8 @@ final class Window: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptM
         config.userContentController.add(self, name: "hench")
         config.userContentController.addUserScript(WKUserScript(source: "window.henchMac = true; window.henchWin = d => webkit.messageHandlers.hench.postMessage(d)", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         config.mediaTypesRequiringUserActionForPlayback = []
-        web = WKWebView(frame: .zero, configuration: config)
+        config.preferences.isElementFullscreenEnabled = true // the full screen button on a video
+        web = Page(frame: .zero, configuration: config)
         web.uiDelegate = self
         web.navigationDelegate = self
         web.setValue(false, forKey: "drawsBackground")
@@ -38,7 +48,12 @@ final class Window: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptM
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_: NSApplication) -> Bool { true }
-    func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows: Bool) -> Bool { window.deminiaturize(nil); window.makeKeyAndOrderFront(nil); return false }
+    func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows: Bool) -> Bool { front(); return false }
+    func front() {
+        window.deminiaturize(nil)
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
 
     // The page has no title bar of its own to drag, so it asks.
     func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -93,4 +108,8 @@ let window = Window(url)
 app.setActivationPolicy(.regular)
 app.mainMenu = menu()
 app.delegate = window
+signal(SIGUSR1, SIG_IGN) // showWindow in plat_unix.go wants it in front
+let wanted = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
+wanted.setEventHandler { window.front() }
+wanted.resume()
 app.run()

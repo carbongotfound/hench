@@ -27,7 +27,7 @@ func main() {
 	rs.SetManifest(winres.AppManifest{ExecutionLevel: winres.AsInvoker, DPIAwareness: winres.DPIPerMonitorV2, UseCommonControlsV6: true, LongPathAware: true})
 	src, err := os.ReadFile("../../main.go")
 	ck(err)
-	v := string(regexp.MustCompile(`const version = "([\d.]+)"`).FindSubmatch(src)[1])
+	v := string(regexp.MustCompile(`const version = "([^"]+)"`).FindSubmatch(src)[1])
 	var n [4]uint16
 	fmt.Sscanf(v, "%d.%d.%d", &n[0], &n[1], &n[2])
 	vi := version.Info{FileVersion: n, ProductVersion: n}

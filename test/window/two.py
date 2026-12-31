@@ -1,5 +1,5 @@
 # Two real copies: a host and a device, both through their windows.
-import subprocess,os,re,sys,threading,shutil,time
+import json,subprocess,os,re,sys,threading,shutil,time
 HERE=os.path.dirname(os.path.abspath(__file__))
 from playwright.sync_api import sync_playwright
 from common import hire
@@ -33,26 +33,39 @@ try:
     w.fill('dialog input >> nth=1',code); w.click('dialog button.go'); w.wait_for_selector('.tile',timeout=15000); m.wait_for_timeout(700)
     ok('is linked' in m.inner_text('body'),'host says it linked'); S(m,'07-linked'); m.keyboard.press('Escape'); 
     w.evaluate("0"); w.reload(); w.wait_for_selector('.tile'); w.wait_for_timeout(900); S(w,'08-device'); ok('Windows PC' in w.inner_text('.foot') and 'On Mac mini' in w.inner_text('.foot'),'device name in the booth')
-    # Updates on a linked computer. Its own Hench is pretended, since a test copy has nothing to download.
-    fake={}; did=[]
-    def here(r): r.fulfill(json={**r.fetch().json(),**fake})
+    # Updates on a linked computer. Both Henches are pretended, since a test copy has nothing to download.
+    fake={}; did=[]; deaf=[]; runs=[]; nxt={'ready':'','yes':False,'err':''}
+    def here(r): r.fulfill(json={**r.fetch().json(),'update':'','updateErr':'',**fake}) # not what GitHub really has right now
     def upd(r):
         do=r.request.post_data_json['do']; did.append(do)
         if fake.get('updateErr'): return r.fulfill(status=400,json={'error':fake['updateErr']})
         if do=='check': fake['update']='9.9.9'
         r.fulfill(json={'ready':fake.get('update','')})
-    w.route('**/api/here',here); w.route('**/api/update',upd); back=lambda:(w.evaluate("window.dispatchEvent(new Event('focus'))"),w.wait_for_timeout(500))
-    ok(w.locator('.upd').count()==0,'no update button when nothing is new')
-    fake['version']='0.0.9'; back(); S(w,'08b-update'); ok(w.locator('.upd').count()==1 and w.locator('.nudge').count()==1 and did==['check'],'older than its main computer: fetches the update and asks %s'%did); back(); ok(did==['check'],'never installs by itself')
-    w.click('.nudge >> text=Later'); back(); ok(w.locator('.nudge').count()==0 and w.locator('.upd').count()==1,'Later hides the question, the button stays')
-    w.click('.upd'); w.wait_for_timeout(700); ok(did==['check','now'],'yes installs it %s'%did)
-    # both have one waiting: the main one goes first and waits for its bot
-    did.clear(); nxt={'ready':'9.9.9','yes':False,'err':''}; one={'x':{'chat':'','bot':'','state':'thinking'}}; runs=[]; w.evaluate("delete localStorage.updateLater")
     def state(r): j=r.fetch().json(); j['next']=nxt; j['runs']=runs; r.fulfill(json=j)
-    def main(r): did.append('main'); nxt['yes']=True; r.fulfill(json=None)
-    w.route('**/api/state',state); w.route('**/api/update/main',main); guv=w.evaluate("import('/app.js').then(m=>m.st.bots[0].id)"); runs.append({'chat':guv,'bot':guv,'state':'Sorting files','tool':''}); w.evaluate("import('/app.js').then(async m=>{await m.load();await m.freshHere()})"); w.wait_for_timeout(300); S(w,'08c-ask'); w.click('.nudge button.go'); w.wait_for_timeout(500); S(w,'08c-waits')
-    ok(did==['main'] and 'As soon as Guv is done' in w.inner_text('.nudge'),'both: the main computer first, once its bot is done %s'%did)
-    nxt.update(ready='',yes=False); runs.clear(); w.evaluate("import('/app.js').then(async m=>{await m.load();await m.freshHere()})"); w.wait_for_timeout(500); ok(did==['main','now'],'then this one %s'%did); w.unroute('**/api/state'); w.unroute('**/api/update/main'); fake.pop('version')
+    def main(r):
+        do=r.request.post_data_json['do']; did.append('main '+do)
+        if do=='check' and deaf: return r.fulfill(status=400,json={'error':"couldn't reach GitHub"})
+        nxt.update(ready='9.9.9') if do=='check' else nxt.update(yes=True)
+        r.fulfill(json={'ready':'9.9.9'})
+    w.route('**/api/here',here); w.route('**/api/update',upd); w.route('**/api/state',state); w.route('**/api/update/main',main); back=lambda:(w.evaluate("window.dispatchEvent(new Event('focus'))"),w.wait_for_timeout(500))
+    V=json.loads(w.evaluate("import('/lib.js').then(l=>l.api('here')).then(JSON.stringify)"))['hostVersion']; pop=lambda:w.inner_text('.nudge') if w.locator('.nudge').count() else ''
+    def now(ready='',**k): # what both computers say from here on
+        did.clear(); fake.clear(); fake.update(k); nxt.update(ready=ready,yes=False,err=''); w.evaluate("delete localStorage.updateLater"); w.evaluate("import('/app.js').then(async m=>{await m.load();await m.freshHere()})"); w.wait_for_timeout(500)
+    yes=lambda:(w.click('.nudge button.go'),w.wait_for_timeout(700))
+    ok(w.locator('.upd').count()==0,'no update button when nothing is new')
+    now(V,version=V); ok(pop()=='' and w.locator('.upd').count()==0,'both have it already: old news about the main one is no reason to ask')
+    now('9.9.9',version='0.0.9',update='9.9.9',hostVersion='0.0.9'); S(w,'08b-update'); ok('on all your computers?' in pop() and w.locator('.upd').count()==1 and did==[],'one question for all computers, nothing installs before that: %r'%pop())
+    w.click('.nudge >> text=Later'); back(); ok(pop()=='' and w.locator('.upd').count()==1,'Later hides the question, the button stays')
+    guv=w.evaluate("import('/app.js').then(m=>m.st.bots[0].id)"); runs.append({'chat':guv,'bot':guv,'state':'Sorting files','tool':''}); w.evaluate("import('/app.js').then(m=>m.load())"); w.wait_for_timeout(300); w.click('.upd'); w.wait_for_timeout(700); S(w,'08c-waits')
+    ok(did==['main now'] and 'As soon as Guv is done' in pop(),'yes: the main computer first, once its bot is done %s'%did); w.click('.nudge .shut'); back(); ok(pop()=='','the popup can be closed while it waits'); runs.clear()
+    now(version='0.0.9',update='',hostVersion='9.9.8'); S(w,'08d-follows'); ok('Installing' in pop() and w.locator('.nudge button.go').count()==0,'the main one has it: this one follows without a question: %r'%pop())
+    w.wait_for_timeout(300); ok('now' not in did and not any(x.startswith('main') for x in did),'by itself, not from the window %s'%did)
+    now(version='0.0.8',update='9.9.7',hostVersion='9.9.7',follows=False); ok(did==['now'],'one from before that gets told by its window, once %s'%did); back(); ok(did==['now'],'and not again')
+    now(version='0.0.9',updateErr='move Hench into Applications so it can update itself',hostVersion='9.9.6'); S(w,'08e-stuck'); ok('still has 0.0.9' in pop() and 'into Applications' in pop(),'when that fails it says which one and why: %r'%pop())
+    now('9.9.9',version='9.9.9',hostVersion='0.0.9'); ok('Mac mini can get 9.9.9' in pop() and 'already has it' in pop(),'only the main one is behind: %r'%pop())
+    now(version='0.0.9',update='9.9.9',hostVersion='0.0.9'); yes(); ok(did==['main check','main now'],"this one heard of it first: the main one gets it too %s"%did)
+    deaf.append(1); now(version='0.0.9',update='9.9.9',hostVersion='0.0.9'); yes(); ok(did==['main check','now'],"the main one can't get it: this one updates anyway %s"%did)
+    now(); w.unroute('**/api/state'); w.unroute('**/api/update/main')
     did.clear(); fake['version']='0.0.9'; fake.update(update='',updateErr='GitHub wants a key first, because the code is private'); back(); S(w,'08c-stuck'); w.click('text=Can\'t update'); S(w,'08d-page'); ok('Mac mini has version' in w.inner_text('dialog') and 'let Mac mini in' in w.inner_text('dialog'),'says why it cannot update')
     w.click('text=Check now'); w.wait_for_timeout(400); ok(w.locator('dialog >> text=Check now').count()==1,'the check button comes back after a failed check')
     w.keyboard.press('Escape'); w.unroute('**/api/here'); w.unroute('**/api/update'); back()
@@ -71,7 +84,14 @@ try:
     w.click('.who-am-i',button='right'); w.fill('dialog input','Gaming rig'); w.click('dialog button.go'); w.wait_for_timeout(1500); ok('Gaming rig' in w.inner_text('.foot'),'renamed'); m.wait_for_timeout(300); m.click('.who-am-i'); m.wait_for_timeout(500); ok('Gaming rig' in m.inner_text('dialog'),'host knows the new name'); S(m,'13-host-devices'); m.keyboard.press('Escape')
     w.click('.who-am-i'); S(w,'14-device-devices'); w.keyboard.press('Escape')
     # the host goes to sleep and comes back
-    A.terminate(); A.wait(); w.wait_for_selector('.lost',timeout=9000); w.wait_for_timeout(1300); S(w,'15-asleep'); w.reload(); w.wait_for_selector('.away'); w.wait_for_timeout(900); S(w,'16-away')
+    A.terminate(); A.wait(); w.wait_for_selector('.lost',timeout=9000); w.wait_for_timeout(1300); S(w,'15-asleep'); ok('both off on Gaming rig' in w.inner_text('.lost'),'the bar says it too: '+w.inner_text('.lost')); w.route('**/api/mesh',lambda r:r.fulfill(json={'tailscale':['100.70.1.2'],'meshnet':[],'has':['tailscale']})); w.reload(); w.wait_for_selector('.away'); w.wait_for_timeout(900); S(w,'16-away'); ok(w.evaluate("getComputedStyle(document.body).backgroundColor===getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()||(e=>{e.style.color='var(--bg)';document.body.append(e);const c=getComputedStyle(e).color;e.remove();return c})(document.createElement('i'))===getComputedStyle(document.body).backgroundColor"),'on the plain background, also in winter'); ok('Tailscale is running on Gaming rig, so check Mac mini' in w.inner_text('.away .net'),'it says this side is fine, so look at the other: '+w.inner_text('.away .net'))
+    net={'tailscale':[],'meshnet':[],'has':['tailscale','meshnet']}; started=[]
+    def fake(r):
+        q=r.request.post_data_json or {}
+        if q.get('do')=='start': started.append(q['text']); w.wait_for_timeout(300); net['tailscale']=['100.70.1.2']; return r.fulfill(json={'say':'Tailscale is on.'})
+        r.fulfill(json=net)
+    w.route('**/api/mesh',fake); w.reload(); w.wait_for_selector('.away .net:has-text("both off on Gaming rig")'); w.wait_for_timeout(500); S(w,'16-away-off'); ok(w.locator('.away .starts .btn').all_inner_texts()==['Start Tailscale','Open NordVPN'],'both off: a button for each that is installed')
+    w.click('.away .btn:text-is("Start Tailscale")'); w.wait_for_selector('.away .net:has-text("Tailscale is running on Gaming rig")',timeout=4000); ok(started==['tailscale'] and w.locator('.away .starts .btn').all_inner_texts()==['Open NordVPN'],f'it starts, and the page notices {started}'); w.unroute('**/api/mesh')
     again('mini',HENCH_MESH='127.0.0.1'); w.wait_for_selector('.tile',timeout=40000); ok(True,'came back by itself'); w.wait_for_timeout(1500)
     say(w,'show me code')
     try: w.wait_for_selector('.bub pre',timeout=12000)

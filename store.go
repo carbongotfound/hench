@@ -39,11 +39,12 @@ type Bot struct {
 	Group    bool     `json:"group"`
 	Members  []string `json:"members"`
 	Folders  []string `json:"folders"`
-	Access   string   `json:"access"` // ask, auto, off
+	Access   string   `json:"access"` // ask (like the others), careful, auto, free, off
 	NoLearn  bool     `json:"noLearn"`
 	Created  int64    `json:"created"`
 	Unread   int      `json:"unread"`
 	Draft    string   `json:"draft"`
+	Attached []File   `json:"attached,omitempty"` // the files of the draft
 
 	// Rolling summary of everything up to and including message SumTo.
 	Summary string `json:"summary"`
@@ -70,10 +71,11 @@ type Step struct {
 }
 
 type Card struct {
-	Kind    string   `json:"kind"`           // approve, ask, secret
+	Kind    string   `json:"kind"`           // approve, ask, secret, mac, login
 	Sort    string   `json:"sort,omitempty"` // for approve: send, buy, delete, danger, self, ask
 	Title   string   `json:"title"`
 	Detail  string   `json:"detail"`
+	Say     string   `json:"say,omitempty"` // what a command does, in words. The command itself is a click away
 	Warn    string   `json:"warn,omitempty"`
 	Rule    string   `json:"rule,omitempty"`
 	Options []string `json:"options,omitempty"`
@@ -192,9 +194,12 @@ type Config struct {
 	Apps      []App      `json:"apps"`
 	Rules     []Rule     `json:"rules"`
 	Review    bool       `json:"review"`
-	Screen    string     `json:"screen"` // on once the user said bots may use it, off, or empty before anyone asked
-	DayCap    int        `json:"dayCap"` // routines stop above this many tokens a day
+	Free      bool       `json:"free,omitempty"` // full autonomy, see level
+	Screen    string     `json:"screen"`         // on once the user said bots may use it, off, or empty before anyone asked
+	DayCap    int        `json:"dayCap"`         // routines stop above this many tokens a day
 	Autostart bool       `json:"autostart"`
+	Docked    bool       `json:"docked,omitempty"` // put in the Mac's Dock once
+	Beta      string     `json:"beta,omitempty"`   // on or off, once a beta ran here
 	Notify    bool       `json:"notify"`
 	SearchKey string     `json:"searchKey"` // sealed, Brave Search
 	GoogleID  string     `json:"googleID"`  // the user's own Google client: Gmail, Calendar and Drive only let those in
@@ -537,15 +542,17 @@ func (s *Store) spend(bot string, u Usage) {
 	s.save("usage")
 }
 
+// spentToday is what routines used, chats don't count. What the AI had read before costs a tenth.
 func (s *Store) spentToday() int {
 	s.Lock()
 	defer s.Unlock()
-	n := 0
-	for _, u := range s.Days[today()] {
-		n += u.In + u.Out
+	if u := s.Days[today()][byRoutines]; u != nil {
+		return u.In - u.Cached*9/10 + u.Out
 	}
-	return n
+	return 0
 }
+
+const byRoutines = "routines" // next to the bots in Days
 
 var recast = map[string]struct {
 	role string

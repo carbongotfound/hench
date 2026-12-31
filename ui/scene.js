@@ -44,7 +44,7 @@ const all = new Map(), sized = new ResizeObserver(es => es.forEach(({ target: e 
 export function hill(e, ground) { all.set(e, ground); sized.observe(e) } // ground: how much of it is grass, in screen pixels
 export const redrawHills = () => { for (const [e, ground] of all) e.isConnected ? draw(e, ground) : e.dataset.scene && (sized.unobserve(e), all.delete(e)) }
 
-// Falling flakes. Moved by hand a few times a second, and only while someone looks: a CSS animation cost 9% of a core.
+// Falling flakes. Moved by hand a few times a second, and only while the window can be seen: a CSS animation cost 9% of a core.
 const falling = []
 let fell = 0
 export function snow() {
@@ -59,7 +59,7 @@ export function snow() {
 if (WINTER) {
   document.documentElement.classList.add('winter')
   if (!matchMedia('(prefers-reduced-motion: reduce)').matches) setInterval(() => {
-    if (!document.hasFocus() || document.hidden) return
+    if (document.hidden) return
     fell++
     for (const e of falling) if (e.isConnected) e.style.backgroundPosition = `${fell * C % 300}px ${fell * C * 2 % 240}px, 0 ${fell * C % 240}px`
   }, 260)

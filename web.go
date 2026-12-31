@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -421,24 +422,58 @@ func sheetText(f *zip.File, shared []string) string {
 }
 
 // siteIcon fetches the little picture of a site a bot linked to. The window keeps it for a week, misses included.
+// A window only has six requests open at once, so an icon that's slow to come must not hold one of them for long: it's fetched
+// next to it and is there the next time. A site without one isn't asked again for a while.
+type favicon struct {
+	done chan struct{}
+	at   time.Time
+	b    []byte // set before done closes
+}
+
+var (
+	iconMu   sync.Mutex
+	icons    = map[string]*favicon{}
+	iconWait = time.Second
+)
+
 func siteIcon(w http.ResponseWriter, q *http.Request) {
-	w.Header().Set("Cache-Control", "max-age=604800")
 	host := q.FormValue("d")
 	if !hostName.MatchString(host) {
 		http.NotFound(w, q)
 		return
 	}
-	ctx, cancel := context.WithTimeout(q.Context(), 6*time.Second)
-	defer cancel()
-	b, _, err := getPublic(ctx, "https://"+host+"/favicon.ico", 200<<10)
-	ct := http.DetectContentType(b)
-	if err != nil || !strings.HasPrefix(ct, "image/") {
+	iconMu.Lock()
+	i := icons[host]
+	if i == nil || time.Since(i.at) > 10*time.Minute {
+		if len(icons) >= 100 {
+			clear(icons)
+		}
+		i = &favicon{done: make(chan struct{}), at: time.Now()}
+		icons[host] = i
+		go func() {
+			defer close(i.done)
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			if b, _, err := getPublic(ctx, "https://"+host+"/favicon.ico", 200<<10); err == nil && strings.HasPrefix(http.DetectContentType(b), "image/") {
+				i.b = b
+			}
+		}()
+	}
+	iconMu.Unlock()
+	select {
+	case <-i.done:
+	case <-time.After(iconWait):
 		http.NotFound(w, q)
 		return
 	}
-	w.Header().Set("Content-Type", ct)
+	if i.b == nil {
+		http.NotFound(w, q)
+		return
+	}
+	w.Header().Set("Cache-Control", "max-age=604800")
+	w.Header().Set("Content-Type", http.DetectContentType(i.b))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Write(b)
+	w.Write(i.b)
 }
 
 var hostName = regexp.MustCompile(`^[a-z0-9-]+(\.[a-z0-9-]+)+$`)

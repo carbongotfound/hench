@@ -19,9 +19,11 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode/utf16"
+	"unicode/utf8"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -50,6 +52,7 @@ var (
 	pSysInfo       = user32.NewProc("SystemParametersInfoW")
 	pMonitorInfo   = user32.NewProc("GetMonitorInfoW")
 	pSendInput     = user32.NewProc("SendInput")
+	pKeyDown       = user32.NewProc("GetAsyncKeyState")
 	pSetCursor     = user32.NewProc("SetCursorPos")
 	pMetric        = user32.NewProc("GetSystemMetrics")
 	pLastInput     = user32.NewProc("GetLastInputInfo")
@@ -58,6 +61,10 @@ var (
 	pGetDC         = user32.NewProc("GetDC")
 	pReleaseDC     = user32.NewProc("ReleaseDC")
 	pLayered       = user32.NewProc("UpdateLayeredWindow")
+	pPrint         = user32.NewProc("PrintWindow")
+	pHung          = user32.NewProc("IsHungAppWindow")
+	pWindowRect    = user32.NewProc("GetWindowRect")
+	pCursorPos     = user32.NewProc("GetCursorPos")
 	pAffinity      = user32.NewProc("SetWindowDisplayAffinity")
 	pPeek          = user32.NewProc("PeekMessageW")
 	pDrawText      = user32.NewProc("DrawTextW")
@@ -214,6 +221,9 @@ var screenJobs = sync.OnceValue(func() chan func(*hands) {
 	return ch
 })
 
+// allowed: only macOS has switches for this.
+func allowed(context.Context, Act) (Seen, error) { return Seen{Hands: true, Eyes: true}, nil }
+
 func screenDo(ctx context.Context, a Act) (Seen, error) {
 	type res struct {
 		s   Seen
@@ -226,6 +236,11 @@ func screenDo(ctx context.Context, a Act) (Seen, error) {
 			return
 		}
 		s, err := h.do(ctx, a)
+		if err == nil {
+			if a.Do != "what" {
+				s.PID = h.usedApp(a)
+			}
+		}
 		out <- res{s, err}
 	}:
 	case <-ctx.Done():
@@ -303,10 +318,16 @@ func (h *hands) do(ctx context.Context, a Act) (Seen, error) {
 			w.focus()
 		}
 		return say(err)
-	case "press", "set", "read":
+	case "press", "set", "read", "hold":
 		el, err := h.control(a.At)
 		if err != nil {
 			return Seen{}, err
+		}
+		if a.Do == "hold" { // gives a box the keyboard, for fill
+			showSign(a)
+			h.windowOf(el, wnd{}).focus()
+			time.Sleep(200 * time.Millisecond)
+			return say(call(el, 3))
 		}
 		if a.Do == "read" {
 			return Seen{Text: read(el)}, nil
@@ -341,7 +362,7 @@ func (h *hands) do(ctx context.Context, a Act) (Seen, error) {
 			if err != nil {
 				return Seen{}, err
 			}
-			moveTo(x, y)
+			glide(ctx, a.Who, x, y)
 		}
 		showSign(a)
 		n, flag := int32(-360), uint32(0x800)
@@ -356,12 +377,25 @@ func (h *hands) do(ctx context.Context, a Act) (Seen, error) {
 		mouse(flag, uint32(n), 0, 0)
 		return say(nil)
 	}
+	if a.Do == "move" && a.At != "" { // to a control, before it's pressed or filled in
+		el, err := h.control(a.At)
+		if err != nil {
+			return Seen{}, err
+		}
+		showSign(a)
+		r := rectOf(el, 43)
+		x, y := (r.left+r.right)/2, (r.top+r.bottom)/2
+		if m, _, _ := pMonitorAt.Call(uintptr(uint32(x))|uintptr(uint32(y))<<32, 0); r.right > r.left && m != 0 {
+			glide(ctx, a.Who, x, y)
+		}
+		return Seen{}, nil
+	}
 	x, y, err := h.at(a.X, a.Y)
 	if err != nil {
 		return Seen{}, err
 	}
 	showSign(a)
-	moveTo(x, y)
+	glide(ctx, a.Who, x, y)
 	time.Sleep(40 * time.Millisecond)
 	tap := func(down, up uint32) {
 		mouse(down, 0, 0, 0)
@@ -389,8 +423,9 @@ func (h *hands) do(ctx context.Context, a Act) (Seen, error) {
 		}
 		mouse(down, 0, 0, 0)
 		time.Sleep(60 * time.Millisecond)
-		for i := int32(1); i <= 24 && ctx.Err() == nil; i++ {
-			moveTo(x+(tx-x)*i/24, y+(ty-y)*i/24)
+		for i := 1; i <= 30 && ctx.Err() == nil; i++ { // straight, it may be a line that's drawn, but it slows down where it lets go
+			t := 1 - math.Pow(1-float64(i)/30, 2)
+			moveTo(x+int32(math.Round(float64(tx-x)*t)), y+int32(math.Round(float64(ty-y)*t)))
 			time.Sleep(12 * time.Millisecond)
 		}
 		time.Sleep(60 * time.Millisecond)
@@ -710,6 +745,23 @@ func (h *hands) find(a Act) (Seen, error) {
 }
 
 // control finds one by the id find gave it, or by its name in the front window.
+// shownWindows is every window there is right now but the bot's own, also the ones without a title, like menus.
+func shownWindows() string {
+	found.Lock()
+	defer found.Unlock()
+	found.hs = nil
+	pEnumWindows.Call(found.cb, 0)
+	var s strings.Builder
+	for _, h := range found.hs {
+		var pid uint32
+		pWindowPID.Call(h, uintptr(unsafe.Pointer(&pid)))
+		if v, _, _ := pVisible.Call(h); v != 0 && pid != uint32(os.Getpid()) {
+			fmt.Fprintf(&s, "%x ", h)
+		}
+	}
+	return s.String()
+}
+
 func (h *hands) control(id string) (com, error) {
 	if el := h.ids[strings.ToLower(id)]; el != nil {
 		var pid int32
@@ -785,10 +837,49 @@ func (h *hands) what(a Act) (Seen, error) {
 	if el != nil {
 		s.Role, s.Name, s.Secret = kindOf(intOf(el, 21)), strOf(el, 23), intOf(el, 35) != 0
 	}
+	if !s.Own {
+		s.PID = int(w.pid)
+	}
+	if el != nil && webBrowsers.MatchString(w.app) && (a.Text == "set" || a.Text == "type") {
+		s.Site = h.pages(el)
+	}
 	if w.admin {
 		return s, errors.New("that app runs as administrator, so Windows doesn't let anything click in it. Close it and open it normally")
 	}
 	return s, nil
+}
+
+// pages walks up from a control through every page it's in and gives their addresses, which the browser fills in and a page can't.
+// The whole way up, or nothing.
+func (h *hands) pages(el com) (urls []string) {
+	var walk com
+	if call(h.auto, 16, uintptr(unsafe.Pointer(&walk))) != nil {
+		return nil
+	}
+	defer drop(walk)
+	call(el, 1)
+	for range 500 {
+		if kindOf(intOf(el, 21)) == "document" {
+			u := ""
+			if p := canSet.of(el); p != nil {
+				u = strOf(p, 4)
+				drop(p)
+			}
+			urls = append(urls, u) // an empty one counts too: then it isn't certain
+		}
+		var up com
+		err := call(walk, 3, uintptr(unsafe.Pointer(el)), uintptr(unsafe.Pointer(&up)))
+		drop(el)
+		if err != nil {
+			return nil
+		}
+		if up == nil {
+			return urls
+		}
+		el = up
+	}
+	drop(el)
+	return nil
 }
 
 // windowOf walks up from a control to the window it's in.
@@ -987,16 +1078,102 @@ func (h *hands) see(a Act) (Seen, error) {
 	if ok == 0 {
 		return Seen{}, errors.New("Windows gave no picture. The screen may be locked")
 	}
-	img := image.NewRGBA(image.Rect(0, 0, int(pw), int(ph)))
+	pic, err := encode(px, pw, ph, 72)
+	if err != nil {
+		return Seen{}, err
+	}
+	h.left, h.top, h.scale = r.left, r.top, float64(bw)/float64(pw)
+	return Seen{Text: fmt.Sprintf("Picture %dx%d. In front: %s", pw, ph, front()), Pic: pic}, nil
+}
+
+func encode(px []byte, w, h int32, quality int) ([]byte, error) {
+	img := image.NewRGBA(image.Rect(0, 0, int(w), int(h)))
 	for i := 0; i < len(px); i += 4 {
 		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = px[i+2], px[i+1], px[i], 255
 	}
 	var out bytes.Buffer
-	if err := jpeg.Encode(&out, img, &jpeg.Options{Quality: 72}); err != nil {
-		return Seen{}, err
+	err := jpeg.Encode(&out, img, &jpeg.Options{Quality: quality})
+	return out.Bytes(), err
+}
+
+// usedApp is the app a step was in, so someone can watch it. Not always the one in front: controls can be pressed behind it.
+func (h *hands) usedApp(a Act) int {
+	w := front()
+	switch a.Do {
+	case "idle", "bye":
+		return 0
+	case "find", "see":
+		w, _ = windowNamed(a.At)
+	case "press", "set", "read":
+		if el := h.ids[strings.ToLower(a.At)]; el != nil {
+			w = h.windowOf(el, w)
+		}
 	}
-	h.left, h.top, h.scale = r.left, r.top, float64(bw)/float64(pw)
-	return Seen{Text: fmt.Sprintf("Picture %dx%d. In front: %s", pw, ph, front()), Pic: out.Bytes()}, nil
+	if w.own() || w.title == "Program Manager" {
+		return 0
+	}
+	return int(w.pid)
+}
+
+// peek is for someone watching along: only the window of the app the bot is in, never the screen around it.
+func peek(ctx context.Context, a Act) (Seen, error) {
+	type res struct {
+		s   Seen
+		err error
+	}
+	out := make(chan res, 1)
+	go func() {
+		runtime.LockOSThread() // never unlocked: the thread goes with this, and so does what the next line did to it
+		pAware.Call(^uintptr(3))
+		s, err := peekAt(a.PID, max(a.X, 1000))
+		out <- res{s, err}
+	}()
+	select {
+	case r := <-out:
+		return r.s, r.err
+	case <-ctx.Done():
+		return Seen{}, ctx.Err()
+	}
+}
+
+func peekAt(pid, side int) (Seen, error) {
+	ws := openWindows()
+	wins := shownWindows()
+	for _, w := range ws {
+		hung, _, _ := pHung.Call(w.h)
+		small, _, _ := pIsIconic.Call(w.h)
+		if int(w.pid) != pid || w.own() || hung != 0 || small != 0 {
+			continue
+		}
+		var all, f rect // Windows counts an invisible edge to the window, f is what one sees
+		pWindowRect.Call(w.h, uintptr(unsafe.Pointer(&all)))
+		if n, _, _ := pDwmGet.Call(w.h, 9, uintptr(unsafe.Pointer(&f)), 16); n != 0 {
+			f = all
+		}
+		aw, ah, bw, bh := all.right-all.left, all.bottom-all.top, f.right-f.left, f.bottom-f.top
+		if bw < 40 || bh < 40 || aw < bw || ah < bh {
+			continue
+		}
+		full, _, freeFull := canvas(aw, ah)
+		defer freeFull()
+		k := max(1, float64(max(bw, bh))/float64(side))
+		pw, ph := int32(math.Round(float64(bw)/k)), int32(math.Round(float64(bh)/k))
+		dc, px, free := canvas(pw, ph)
+		defer free()
+		if full == 0 || dc == 0 {
+			return Seen{}, errors.New("Windows gave no picture")
+		}
+		if ok, _, _ := pPrint.Call(w.h, full, 2); ok == 0 {
+			return Seen{}, errors.New("Windows gave no picture")
+		}
+		pStretchMode.Call(dc, 4)
+		pStretch.Call(dc, 0, 0, uintptr(pw), uintptr(ph), full, uintptr(f.left-all.left), uintptr(f.top-all.top), uintptr(bw), uintptr(bh), 0xCC0020)
+		pic, err := encode(px, pw, ph, 60)
+		var p [2]int32
+		pCursorPos.Call(uintptr(unsafe.Pointer(&p)))
+		return Seen{Pic: pic, Wins: wins, PX: float64(p[0]-f.left) / float64(bw), PY: float64(p[1]-f.top) / float64(bh)}, err
+	}
+	return Seen{}, nil
 }
 
 // at turns a spot in the last picture into one on the screen.
@@ -1039,7 +1216,20 @@ func moveTo(x, y int32) {
 	pSetCursor.Call(uintptr(x), uintptr(y))
 }
 
+func glide(ctx context.Context, who string, x, y int32) {
+	var p [2]int32
+	pCursorPos.Call(uintptr(unsafe.Pointer(&p)))
+	secs, at := trip(who, p[0], p[1], x, y)
+	n := int(secs * 100)
+	for i := 1; i < n && ctx.Err() == nil; i++ {
+		moveTo(at(float64(i) / float64(n)))
+		time.Sleep(10 * time.Millisecond)
+	}
+	moveTo(x, y)
+}
+
 func typeText(ctx context.Context, s string) error {
+	wait := pace(utf8.RuneCountInString(s))
 	for _, c := range strings.ReplaceAll(s, "\r\n", "\n") {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -1057,7 +1247,7 @@ func typeText(ctx context.Context, s string) error {
 		if err := send(in...); err != nil {
 			return err
 		}
-		time.Sleep(4 * time.Millisecond)
+		time.Sleep(wait)
 	}
 	return nil
 }
@@ -1080,6 +1270,33 @@ func vkOf(k string) uint32 {
 }
 
 // press holds keys down together, for secs if asked. Games want the scan code too.
+var botEsc atomic.Int64 // until when an Esc is the bot's own, in milliseconds
+
+// escaped waits until someone there presses Esc twice. It only ever looks at that one key: a keyboard hook would see all of them.
+func escaped(ctx context.Context) (Seen, error) {
+	const quick = 600 * time.Millisecond
+	var last time.Time
+	was := true // held down since before doesn't count
+	for t := time.NewTicker(15 * time.Millisecond); ; {
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return Seen{}, ctx.Err()
+		case <-t.C:
+		}
+		v, _, _ := pKeyDown.Call(0x1B)
+		down := v&0x8001 != 0 // down now, or tapped since the last look
+		if down && !was && time.Now().UnixMilli() > botEsc.Load()+300 {
+			if time.Since(last) < quick {
+				t.Stop()
+				return Seen{Text: "esc"}, nil
+			}
+			last = time.Now()
+		}
+		was = down
+	}
+}
+
 func press(ctx context.Context, ks []string, secs float64) error {
 	var down []input
 	for _, k := range ks {
@@ -1091,6 +1308,9 @@ func press(ctx context.Context, ks []string, secs float64) error {
 		flags := uint32(0)
 		if v >= 0x21 && v <= 0x2E || v == 0x5B {
 			flags = 1
+		}
+		if v == 0x1B {
+			botEsc.Store(time.Now().Add(time.Duration(min(max(secs, 0), 20) * float64(time.Second))).UnixMilli())
 		}
 		down = append(down, input{kind: 1, a: v | uint32(scan)<<16, b: flags})
 	}

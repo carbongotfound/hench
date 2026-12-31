@@ -61,12 +61,12 @@ The brain only listens on Tailscale and Meshnet addresses (port 4647). A code wo
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/work-light.png"><img src="docs/work-dark.png" alt="Snoop, Budge and Blurb say: You say it once. We argue about who does it." width="100%"></picture>
 
 - **Real work on your computer.** Files, commands, documents, spreadsheets, web research.
-- **Use your apps.** When there's no command or connection for it, they open the app, press the buttons and type, like you would. You see the bot itself following the mouse, and it waits while you're using the mouse. Password boxes stay yours. macOS asks you to allow it first, and again after an update.
+- **Use your apps.** When there's no command or connection for it, they open the app, press the buttons and type, like you would. You see the bot itself following the mouse, and it waits while you're using the mouse. Press Esc twice on that computer and it stops. Password boxes stay yours. macOS asks you to allow it first, and again after an update.
 - **Hand jobs to each other.** Guv asks Snoop for prices, Budge does the sums, you get one answer.
 - **Stay on slow jobs.** An upload or a render? They wait, and say so when it's finished. Ask "how far is it?" meanwhile and you get an answer.
 - **Routines.** "Every weekday at 8, tell me what's due." Or watch a page or a file and only speak up when it changes.
 - **Apps.** GitHub, Gmail, Calendar, Drive, Sheets, Notion, Linear and more, plus anything with an MCP server. An app only says it works after Hench has tried it.
-- **Help with themselves.** Ask a bot how to set something up in Hench and it links the exact setting. Ask how much of your Claude plan is left and it knows, or look under Settings, Usage limits. From 80% on you get a warning above the message box.
+- **Help with themselves.** Ask a bot how to set something up in Hench and it links the exact setting. Ask how much of your Claude plan is left and it knows, or look under Usage, next to its settings. From 80% on you get a warning above the message box.
 
 <details><summary>About the Google apps</summary>
 
@@ -78,9 +78,15 @@ Google makes everybody bring their own key. Hench walks you through it once, for
 
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/ask-light.png"><img src="docs/ask-dark.png" alt="Whim says: I won't buy the boat without asking." width="100%"></picture>
 
-They get on with things. They stop before sending, buying, deleting for good, opening places with passwords, and a few risky tricks. If you already said "send it", there's no card. Buying always needs a clear yes.
+They get on with things. How much they do alone is up to you, in Settings, Permissions, or for one bot:
 
-What a bot changes outside its own folder keeps its old version for two weeks. The check reads commands, not the insides of a script a bot writes and then runs, so keep an eye on those.
+- **Careful** (how it starts): asks before sending, buying, deleting for good, opening places with passwords, and a few risky tricks.
+- **Relaxed:** sends by itself, asks for the rest.
+- **Full:** sends by itself too. A small AI stops what could wreck your files or your computer. Nothing checks what gets sent. You only get asked before buying, wiping a drive or letting someone into your computer. It can miss something, so don't point it at the only copy of anything.
+
+If you already said "send it", there's no card. If you don't answer one, they do the rest and come back to it. Buying always needs a clear yes.
+
+What a bot changes outside its own folder keeps its old version for two weeks. Below Full, only the command is read, not the insides of a script it starts, so keep an eye on those.
 
 ## What they keep
 
@@ -105,7 +111,7 @@ Go and plain JavaScript, no Electron, everything it needs is in `vendor`. You ne
 <details><summary>What is where</summary>
 
 - `brain.go`: how a bot thinks, what gets sent, summaries, hand-offs, groups
-- `tools.go`: what bots can do. `consent.go`: when they have to ask
+- `tools.go`: what bots can do. `consent.go`: when they have to ask. `check.go`: the safety check for full autonomy
 - `screen.go`: using the apps on a screen, with `screen_windows.go` and `mac/screen.swift` doing the clicking
 - `job.go`: the work itself, on whichever computer it happens
 - `link.go`: the brain's side of linking. `away.go`: the other computer's side
@@ -121,7 +127,7 @@ To put out a version, change `version` in `main.go` and push to `main`. GitHub t
 
 </details>
 
-Working on this with an AI? Everything it needs is in [AGENTS.md](AGENTS.md).
+Want to help? [CONTRIBUTING.md](CONTRIBUTING.md) says how, also without writing code. What's coming is in [ROADMAP.md](ROADMAP.md). Working on this with an AI? Everything it needs is in [AGENTS.md](AGENTS.md).
 
 ## Found a bug?
 

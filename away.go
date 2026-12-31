@@ -275,6 +275,9 @@ func (l *Link) hold(ctx context.Context, stop func()) {
 			road.Lock()
 			road.up, road.ver = true, v.Version
 			road.Unlock()
+			if newer(v.Version, version) {
+				go func() { checkNow(); follow() }()
+			}
 		case v.Op == "toast":
 			toast(v.Title, v.Text, v.Chat)
 		case v.Op == "cancel":
@@ -539,7 +542,7 @@ func here(q *http.Request) (any, error) {
 	h["update"], h["updateErr"], h["updating"] = update.ready, update.err, update.yes
 	update.Unlock()
 	if l := S.Cfg.Link; l != nil {
-		h["host"], h["up"], h["hostVersion"] = l.Host, up, ver
+		h["host"], h["up"], h["hostVersion"], h["follows"] = l.Host, up, ver, true
 	}
 	return h, nil
 }
