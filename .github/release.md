@@ -39,6 +39,7 @@ Smaller things:
 - Bring the memory of another AI over to a single bot, rules included.
 - One click always switches bots. Renaming is in the right click menu now.
 - Bots know which message you replied to, also when it's only a file.
+- On a Mac, the icon opens Hench also while a bot is using that Mac.
 - What you were typing stays with its bot when you switch or restart.
 - Right click works in the Windows window: copy, cut, paste, and copy a link.
 - Macs keep the permissions you gave Hench when it updates. You may have to allow them once more this time.
