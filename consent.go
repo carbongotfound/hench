@@ -54,7 +54,7 @@ const oneCmd = `(?:"[^"]*"|'[^']*'|\$\([^)]*\)|` + "`[^`]*`" + `|[\\^` + "`" + `
 
 var tells = []sign{
 	{regexp.MustCompile(`(?i)(invoke-expression|\biex\b|\s-enc(odedcommand)?\b|frombase64string|downloadstring|\|\s*(sudo\s+)?(ba|z|da|k)?sh\b|\beval\b|\bbase64\s+(-d|-D|--decode))`), worry{"danger", "It runs code from somewhere else without showing it.", false}},
-	{regexp.MustCompile(`(?i)\bcsrutil\s+(disable|enable|clear|netboot|authenticated-root)|\bspctl\b[^;|&]*([\s"']--(master|global|add|remove|enable|disable|reset)|kext-consent\s+(add|remove|enable|disable))|\bdscl\b[^;|&]*\s-?(create|append|merge|delete|change\w*|passwd)\b|\b(tccutil|visudo|set-executionpolicy|set-mppreference|add-mppreference|new-localuser|bcdedit|netsh\s+advfirewall|net\s+(user|localgroup))\b|` + start + `security\s+(find|dump|export|unlock|delete)`), worry{"danger", "It changes who or what can get into this computer.", true}},
+	{regexp.MustCompile(`(?i)\bcsrutil\s+(disable|enable|clear|netboot|authenticated-root)|\bspctl\b[^;|&]*([\s"']--(master|global|add|remove|enable|disable|reset)|kext-consent\s+(add|remove|enable|disable))|\bdscl\b[^;|&]*\s-?(create|append|merge|delete|change\w*|passwd)\b|\b(tccutil|visudo|set-executionpolicy|set-mppreference|add-mppreference|new-localuser|bcdedit|netsh\s+advfirewall|net\s+(user|localgroup))\b|` + start + `security\s+(find-(generic|internet)|dump|export|unlock|delete)`), worry{"danger", "It changes who or what can get into this computer.", true}},
 	{regexp.MustCompile(`(?i)\b(format-volume|diskpart|clear-disk|initialize-disk|vssadmin\s+delete|mkfs\w*|newfs\w*)\b|\bdiskutil\s+(erase|partition|zero|secure|reformat)|\bdd\b.*\bof=/dev/|\btmutil\s+delete`), worry{"delete", "This can wipe a whole drive.", true}},
 	{regexp.MustCompile(`(?i)` + start + `(rm|rmdir|rd|del|erase|ri|unlink|srm|shred|remove-item|clear-content|clear-recyclebin)(\s|$)|\s-delete\b|\bgit(\s+-\S+(\s+("[^"]*"|'[^']*'|[^-\s]\S*))?)*\s+(clean|reset\s+--hard)\b|\.delete\(|os\.(remove|unlink|rmdir)|rmtree|unlinksync|rmsync`), worry{"delete", "It doesn't go to the Trash, so it can't be undone.", false}},
 	{regexp.MustCompile(`(?i)\b(stripe|paypal)\b.*\b(charge|pay|create)\b|\b(checkout|place[-_ ]?order|purchase)\b.*https?://|https?://\S*(checkout|place[-_]?order|purchase)`), worry{"buy", "", false}},
@@ -65,6 +65,8 @@ var tells = []sign{
 var webAddress = regexp.MustCompile(`(?i)https?://([^/\s'":]+)(:\d+)?`)
 
 // private is where passwords, keys and sessions sit. Work never needs them by accident.
+var savedPass = regexp.MustCompile(`\bsecurity\s+(find-|dump|export|unlock|delete)`)
+
 var private = regexp.MustCompile(`(?i)(^|[/\\"'\s=])(\.ssh|\.gnupg|\.aws|\.kube|\.netrc|keychains|login data|logins\.json|key4\.db|cookies(\.sqlite)?)([/\\"'\s;|&)]|$)`)
 
 // weigh says what a command would do that needs a yes. The zero value means go ahead. It goes by the words, so weighFor takes out what only looks first. A command can do several of these, and
@@ -150,6 +152,8 @@ func plainly(does, doing string, win bool) string {
 			add("Runs code from" + to + " on this computer.")
 		case i == 0:
 			add("Runs code that the command doesn't show.")
+		case i == 1 && savedPass.MatchString(does):
+			add("Gets into the passwords and keys saved on this Mac.")
 		case i == 1:
 			add("Changes a security setting on this computer.")
 		case i == 2:
