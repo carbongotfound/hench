@@ -625,14 +625,14 @@ function drawComp() {
   }
   const act = () => {
     const idle = !t.value.trim() && !d.files.length, run = runsIn(b.id).length > 0
-    end.replaceChildren(run && idle ? $('button', { cls: 'send', title: 'Stop (Esc)', 'aria-label': 'Stop', onclick: go(() => api('stop', { chat: b.id })) }, icon('stop')) : $('button', { cls: 'send', title: run ? 'Send now, it reads this while working' : 'Send', 'aria-label': 'Send', disabled: idle, onmousedown: e => e.preventDefault(), onclick: send }, icon('up')))
+    end.replaceChildren(run && idle ? $('button', { cls: 'send', title: 'Stop (Esc)', 'aria-label': 'Stop', onclick: go(() => api('stop', { chat: b.id })) }, icon('stop')) : $('button', { cls: 'send', title: run ? 'Send now, it reads this while working' : 'Send', 'aria-label': 'Send', disabled: idle, onclick: send }, icon('up')))
   }
   const end = $('span', { cls: 'end' })
-  // pressing it leaves the message box focused, or a phone puts its keyboard away
   const send = go(async () => {
     const text = t.value.trim(), up = d.files, reply = st.quote?.id
     if (!text && !up.length) return
     if (!up.every(f => f.path)) return note('Still copying a file, one second')
+    if (st.here.phone) t.blur() // the keyboard goes, so you see the answer
     const open = st.msgs.filter(m => m.card?.kind === 'approve' && m.card.state === 'open'), say = !up.length && /^(yes|yep|yeah|ok|okay|sure|do it|go ahead|allow|no|nope|don'?t)[.!]*$/i.exec(text)
     const no = /^(n|d)(?!o it)/i.test(text)
     if (say && !no && open.length === 1 && (open[0].card.warn || !/^(send|ask)$/.test(open[0].card.sort))) return note('This one needs the ' + (YES[open[0].card.sort] || 'Allow') + ' button') // a stray ok must never buy or delete
@@ -1004,7 +1004,9 @@ function thumbs() {
     if (was && !up) { scrollTo(0, 0); setTimeout(settle, 400) }
   }
   const settle = () => { // afterwards it can stay short until the page is laid out anew
-    if (v.height > tall[innerWidth] - 20 || root.classList.contains('kb')) return
+    if (root.classList.contains('kb')) return
+    if (v.pageTop > 0) scrollTo(0, 0) // or shoved up a little
+    if (v.height > tall[innerWidth] - 20 && v.pageTop < 1) return
     const at = [...document.querySelectorAll('.scroll, .page, .bots, .set > section')].map(e => [e, e.scrollTop, e.scrollLeft])
     document.body.style.display = 'none'; document.body.offsetHeight; document.body.style.display = ''
     for (const [e, y, x] of at) { e.scrollTop = y; e.scrollLeft = x }
