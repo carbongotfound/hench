@@ -34,12 +34,6 @@ type Hub struct {
 type view struct {
 	chat  string
 	focus bool
-	at    time.Time
-}
-
-// open: a phone that's put away freezes its page without a word, so it has to keep saying that someone looks at it.
-func (v view) open(dev string) bool {
-	return v.focus && (!isPhone(dev) || time.Since(v.at) < 40*time.Second)
 }
 
 var hub = &Hub{clients: map[chan []byte]string{}, views: map[string]view{}}
@@ -81,36 +75,11 @@ func (h *Hub) watching(chat string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, d := range h.clients {
-		if v := h.views[d]; v.open(d) && v.chat == chat {
+		if v := h.views[d]; v.focus && v.chat == chat {
 			return true
 		}
 	}
 	return false
-}
-
-// inUse says whether someone is at Hench right now, on any screen and in any chat. A window left open on a computer nobody sits at
-// doesn't count, or their phone would stay quiet all day.
-func (h *Hub) inUse() bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for _, d := range h.clients {
-		if v := h.views[d]; v.open(d) && time.Since(v.at) < 2*time.Minute {
-			return true
-		}
-	}
-	return false
-}
-
-// kick closes the windows of a phone that was removed.
-func (h *Hub) kick(dev string) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for c, d := range h.clients {
-		if d == dev {
-			delete(h.clients, c)
-			close(c)
-		}
-	}
 }
 
 func (h *Hub) events(w http.ResponseWriter, q *http.Request) {
@@ -168,14 +137,10 @@ func notify(b *Bot, chat, text, sound string) {
 	if sound != "" && !quietly {
 		hub.to(last, map[string]any{"type": "sound", "what": sound})
 	}
-	if !on {
+	if !on || hub.watching(chat) {
 		return
 	}
 	text = clip(strings.Join(strings.Fields(strings.NewReplacer("**", "", "`", "").Replace(text)), " "), 180)
-	pushed := !hub.inUse() && pushAll(name, text, chat)
-	if hub.watching(chat) || pushed && isPhone(last) {
-		return
-	}
 	if last == "" || !tell(last, map[string]string{"op": "toast", "title": name, "text": text, "chat": chat}) { // only where the user was last, so three computers don't ring at once
 		toast(name, text, chat)
 	}
@@ -183,14 +148,12 @@ func notify(b *Bot, chat, text, sound string) {
 
 // ---- routes ----
 
-const pagePolicy = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self'; frame-ancestors 'none'"
-
 func routes() *http.ServeMux {
 	mux := http.NewServeMux()
 	static := http.FileServerFS(ui)
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, q *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
-		w.Header().Set("Content-Security-Policy", pagePolicy)
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self'; frame-ancestors 'none'")
 		q.URL.Path = "/ui" + q.URL.Path
 		static.ServeHTTP(w, q)
 	})
@@ -255,14 +218,13 @@ func routes() *http.ServeMux {
 	do("/api/update/main", updateAction) // the same, but a linked computer sends this one on to its main computer
 	do("/api/code", linkCode)
 	do("/api/drop", dropDevice)
-	do("/api/phone", phoneAction)
 	get("/api/chat/{id}", chatPage)
 	get("/api/search", search)
 	get("/api/library/{id}", library)
 	get("/api/export/{id}", exportBot)
 	do("/api/view", func(v in) (any, error) {
 		hub.mu.Lock()
-		hub.views[v.from.dev] = view{v.Chat, v.On, time.Now()}
+		hub.views[v.from.dev] = view{v.Chat, v.On}
 		if v.On {
 			hub.last = v.from.dev
 		}
@@ -489,11 +451,6 @@ func state(dev string) any {
 	defer S.Unlock()
 	c := S.Cfg
 	c.Token, c.Cert, c.CertKey, c.Link, c.Devices = "", "", "", nil, nil
-	c.PushKey, c.Phones = "", nil
-	phones := []map[string]any{}
-	for _, p := range S.Cfg.Phones {
-		phones = append(phones, map[string]any{"id": p.ID, "name": p.Name, "seen": p.Seen, "push": p.Push != nil})
-	}
 	c.SearchKey, c.GoogleKey, c.GitKey = mask(c.SearchKey), mask(c.GoogleKey), ""
 	c.Providers = append([]Provider{}, c.Providers...)
 	for i := range c.Providers {
@@ -542,7 +499,7 @@ func state(dev string) any {
 	}
 	// Encoded here, while the lock is held, so nothing changes underneath.
 	b, _ := json.Marshal(map[string]any{"config": c, "bots": copyBots, "routines": rs, "skills": S.Skills, "facts": S.Facts, "vault": names, "days": S.Days, "plan": S.Plan, "next": next,
-		"last": last, "runs": live, "version": version, "port": port, "me": dev, "computers": computers(), "phones": phones, "clis": map[string]bool{"claude": findCLI("claude") != "", "codex": findCLI("codex") != ""}})
+		"last": last, "runs": live, "version": version, "port": port, "me": dev, "computers": computers(), "clis": map[string]bool{"claude": findCLI("claude") != "", "codex": findCLI("codex") != ""}})
 	return json.RawMessage(b)
 }
 

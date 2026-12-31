@@ -215,11 +215,6 @@ type Config struct {
 	Devices []Device `json:"devices"`
 	Cert    string   `json:"cert"`
 	CertKey string   `json:"certKey"` // sealed
-
-	Phones    []Phone `json:"phones,omitempty"`
-	PhonePort int     `json:"phonePort,omitempty"` // of the phone door on 127.0.0.1
-	PhoneHost string  `json:"phoneHost,omitempty"` // its address on Tailscale
-	PushKey   string  `json:"pushKey,omitempty"`   // sealed
 }
 
 type Store struct {

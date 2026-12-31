@@ -6,8 +6,6 @@ import { hill, snow } from './scene.js'
 import { play } from './sound.js'
 import { tellNews } from './news.js'
 import { apps } from './apps.js'
-import { canRing, rings, ringOn, ringOff } from './ring.js'
-import { qr } from './qr.js'
 
 export const CLAUDE = [['haiku', 'Haiku, lightest'], ['sonnet', 'Sonnet, everyday'], ['opus', 'Opus, strong'], ['fable', 'Fable, strongest']]
 export const EFFORTS = [['', 'Normal'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'Extra high'], ['max', 'Max']]
@@ -322,26 +320,6 @@ async function showCode(done) {
   d.addEventListener('close', () => { document.removeEventListener('fresh', fresh); done?.() })
   await draw()
 }
-// A phone comes in with a picture for its camera. Tailscale carries it, and wants a click on its own page the first time.
-async function addPhone(done) {
-  const box = $('div'), d = dialog('', $('div', { cls: 'pad', style: 'width:460px' }, $('h2', {}, 'Add a phone'), box)), had = st.phones.length
-  const end = (...b) => $('div', { cls: 'end' }, btn('Close', () => d.close(), 'quiet'), b)
-  const draw = async () => {
-    box.replaceChildren($('p', { cls: 'hint', role: 'status' }, 'Asking Tailscale for an address. Takes a few seconds.'))
-    let r
-    try { r = await api('phone', { do: 'add' }) } catch (x) { return box.replaceChildren($('p', { cls: 'hint', role: 'alert' }, x.message + '.'), end(btn('Try again', draw, 'go'))) }
-    if (r.visit) return box.replaceChildren($('p', { cls: 'hint' }, `Tailscale wants your OK once, so ${host().name} may have an address for your phone. It stays private to your own devices. Allow it on its page, then come back.`),
-      end(btn('Try again', draw), btn('Open the page', () => api('open', { text: r.visit }), 'go')))
-    const m = qr(r.url), n = m.length + 8, path = m.flatMap((row, y) => row.map((on, x) => on ? `M${x + 4} ${y + 4}h1v1h-1z` : '')).join(''), pic = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS('http://www.w3.org/2000/svg', 'path')
-    pic.setAttribute('viewBox', `0 0 ${n} ${n}`); pic.setAttribute('class', 'qr'); pic.setAttribute('role', 'img'); pic.setAttribute('aria-label', 'Code for the camera of your phone'); pic.setAttribute('shape-rendering', 'crispEdges'); p.setAttribute('d', path); pic.append(p)
-    box.replaceChildren($('ol', { cls: 'how' }, $('li', {}, 'On your phone, get the Tailscale app, sign in with the same account and switch it on.'), $('li', {}, 'Point its camera at this and open the link.')), pic,
-      $('p', { cls: 'hint', style: 'text-align:center' }, 'If it asks for a code: ', $('b', { cls: 'mono' }, r.code)), $('p', { cls: 'hint' }, 'Works for one phone, for 20 minutes.'), end())
-  }
-  const fresh = () => { if (st.phones.length > had) { d.close(); note(st.phones.at(-1).name + ' is in') } }
-  document.addEventListener('fresh', fresh)
-  d.addEventListener('close', () => { document.removeEventListener('fresh', fresh); done?.() })
-  await draw()
-}
 async function joinHost() {
   const addr = $('input', { cls: 'in', required: true, placeholder: '100.101.102.103', autocomplete: 'off', spellcheck: false }), code = $('input', { cls: 'in mono', required: true, placeholder: 'ABCD-EFGH', autocomplete: 'off', spellcheck: false, maxLength: 9, style: 'text-transform:uppercase;letter-spacing:.08em' })
   const bring = st.bots.length > 0 && $('input', { type: 'checkbox', checked: true }), near = $('div', { cls: 'near' }), e = endRow(() => d, 'Connect')
@@ -431,31 +409,24 @@ const TABS = {
       ln('Accent', '', sel('Accent', [['', 'Bot colour'], ['plain', 'Black and white']], st.config.accent === 'plain' ? 'plain' : '', v => cfg({ accent: v }))))),
     gr('Input', null, bx(
       ln('Check spelling while typing', '', sw('Check spelling', !localStorage.nospell, on => local('nospell', !on))),
-      !st.here.phone && ln('Send message with Ctrl+Enter', 'Enter alone then makes a new line', sw('Send with Ctrl+Enter', localStorage.ctrlSend, on => local('ctrlSend', on))),
-      !st.here.phone && ln('Keyboard shortcuts', '', btn('Show', () => settings('keys'))))),
+      ln('Send message with Ctrl+Enter', 'Enter alone then makes a new line', sw('Send with Ctrl+Enter', localStorage.ctrlSend, on => local('ctrlSend', on))),
+      ln('Keyboard shortcuts', '', btn('Show', () => settings('keys'))))),
     gr('Sounds', null, bx(
-      ln('Volume', st.here.phone ? 'On this phone, while Hench is open.' : 'On this computer. Never loud.', sel('Volume', [['off', 'Off'], ['quiet', 'Quiet'], ['', 'Normal']], localStorage.sound || '', v => { localStorage.sound = v; play('done') })),
+      ln('Volume', 'On this computer. Never loud.', sel('Volume', [['off', 'Off'], ['quiet', 'Quiet'], ['', 'Normal']], localStorage.sound || '', v => { localStorage.sound = v; play('done') })),
       ln('When a bot finishes', "Not for quick answers you're already looking at", sw('Sound when a bot finishes', !localStorage.noDoneSound, on => { local('noDoneSound', !on); if (on) play('done') })),
       ln('When a bot needs you', 'A question, or something to say yes to', sw('Sound when a bot needs you', !localStorage.noAskSound, on => { local('noAskSound', !on); if (on) play('ask') })))),
-    st.here.phone && gr('This phone', null, bx(
-      canRing() ? ln('Notifications here', rings() ? "Also with the phone locked, unless you're at a computer with Hench open" : 'So you hear from us with the phone locked', sw('Notifications here', rings(), async on => { on ? await ringOn() : await ringOff(); re() }))
-        : ln('Notifications here', !st.here.pushKey ? `${host().name} couldn't open its key for them. Start Hench there again.` : 'Only from the icon on your home screen. In your browser: Share, Add to Home Screen'),
-      rings() && ln('Try it', 'Press it, then lock your phone. It comes after five seconds.', btn('Send one', () => { note('Lock it now'); return api('phone', { do: 'test', n: 5 }) })))),
     gr('System', null, bx(
-      ln('Notifications', (st.here.phone ? 'On all your devices. ' : '') + "When a bot finishes or needs you, unless you're looking at that chat", sw('Notifications', st.config.notify, v => cfg({ notify: v }))),
-      !st.here.phone && ln(st.here.os === 'windows' ? 'Start with Windows' : 'Open at login', st.here.host ? 'So your bots can reach this computer without the window open' : 'So routines run without the window open', sw('Open at login', st.here.autostart, v => here({ autostart: v }))))),
+      ln('Notifications', "When a bot finishes or needs you, unless you're looking at that chat", sw('Notifications', st.config.notify, v => cfg({ notify: v }))),
+      ln(st.here.os === 'windows' ? 'Start with Windows' : 'Open at login', st.here.host ? 'So your bots can reach this computer without the window open' : 'So routines run without the window open', sw('Open at login', st.here.autostart, v => here({ autostart: v }))))),
     gr('Application', null, bx(
-      ln('Version ' + ver(st.here.version), ready ? ver(behind()) + ' is ready' : /key/.test(st.here.updateErr) ? `GitHub won't let ${st.here.host ? host().name : 'this computer'} in yet` : st.here.updateErr ? 'Last check: ' + st.here.updateErr : 'You get asked before a new one is installed', (ready || !st.here.phone) && btn(ready ? 'Install' : 'Check now', async e => { const b = e.currentTarget; b.disabled = true; try { if (ready) await updateNow(); else { b.textContent = 'Checking…'; const r = await api('update', { do: 'check' }); note(r.ready ? ver(r.ready) + ' is ready' : 'You have the newest version') } } finally { await freshHere().catch(() => {}); re() } }, ready ? 'go' : '')), (st.here.gitKey || /key/.test(st.here.updateErr)) && gitHubRow(re),
-      st.here.hostVersion && !st.here.phone && ln(host().name + ' has version ' + ver(st.here.hostVersion), 'Install updates all your computers'),
+      ln('Version ' + ver(st.here.version), ready ? ver(behind()) + ' is ready' : /key/.test(st.here.updateErr) ? `GitHub won't let ${st.here.host ? host().name : 'this computer'} in yet` : st.here.updateErr ? 'Last check: ' + st.here.updateErr : 'You get asked before a new one is installed', btn(ready ? 'Install' : 'Check now', async e => { const b = e.currentTarget; b.disabled = true; try { if (ready) await updateNow(); else { b.textContent = 'Checking…'; const r = await api('update', { do: 'check' }); note(r.ready ? ver(r.ready) + ' is ready' : 'You have the newest version') } } finally { await freshHere().catch(() => {}); re() } }, ready ? 'go' : '')), (st.here.gitKey || /key/.test(st.here.updateErr)) && gitHubRow(re),
+      st.here.hostVersion && ln(host().name + ' has version ' + ver(st.here.hostVersion), 'Install updates all your computers'),
       st.config.beta && ln('Beta versions', st.config.beta === 'on' ? `From your private GitHub, for ${st.computers.length > 1 ? 'all your computers' : 'this computer'}. Switch it off and you stay on this one until the finished one is out.` : 'Off. You only get finished versions.', sw('Beta versions', st.config.beta === 'on', async v => { await cfg({ beta: v ? 'on' : 'off' }); re() })),
       ln("Tell me what's new", 'After an update worth talking about, every few days at most', btn('Show the last one', () => tellNews(), 'quiet'), sw("Tell me what's new", !localStorage.noNews, on => local('noNews', !on))),
-      !st.here.phone && ln('Quit', st.here.host ? `Only on ${mine().name}. Your bots keep going on ${host().name}.` : 'Closing the window keeps routines running. Quitting stops them.', btn('Quit Hench', async () => { if (await confirmBox('Quit Hench?', st.here.host ? 'Bots can\'t reach this computer until you open it again.' : 'Routines stop until you open it again.', 'Quit')) await api('quit', {}) }, 'bad'))))]],
+      ln('Quit', st.here.host ? `Only on ${mine().name}. Your bots keep going on ${host().name}.` : 'Closing the window keeps routines running. Quitting stops them.', btn('Quit Hench', async () => { if (await confirmBox('Quit Hench?', st.here.host ? 'Bots can\'t reach this computer until you open it again.' : 'Routines stop until you open it again.', 'Quit')) await api('quit', {}) }, 'bad'))))]],
   devices: ['desktop', 'Devices', re => {
     const me = mine(), others = st.computers.filter(c => c.id !== st.me), row = c => $('div', { cls: 'ln' }, $('span', { cls: 'pc' }, icon(c.kind || 'desktop'), $('i', { cls: c.online ? '' : 'off' })), $('span', { cls: 'x' }, $('b', {}, c.name), $('small', {}, c.host ? 'Runs your bots and talks to the AI' : c.online ? 'Connected, bots can use it' : 'Last seen ' + when(c.seen))),
       !c.host && !st.here.host && ib('x', 'Remove ' + c.name, async () => { if (await confirmBox('Remove ' + c.name + '?', 'It gets cut off right away and needs a new code to come back.', 'Remove')) { await api('drop', { id: c.id }); await load(); redraw(); re() } }, 's'))
-    const phones = st.phones.map(p => $('div', { cls: 'ln' }, $('span', { cls: 'pc' }, icon('phone')), $('span', { cls: 'x' }, $('b', {}, p.name), $('small', {}, 'phone:' + p.id === st.me ? 'This one' : (p.push ? 'Gets notifications' : 'Notifications are off on it') + '. Last here ' + when(p.seen))),
-      (!st.here.phone || 'phone:' + p.id === st.me) && ib('x', 'Remove ' + p.name, async () => { if (await confirmBox('Remove ' + p.name + '?', 'It gets cut off right away and needs a new code to come back.', 'Remove')) { await api('phone', { do: 'drop', id: p.id }); if (st.here.phone) return location.replace('/phone'); await load(); redraw(); re() } }, 's')))
-    if (st.here.phone) return [gr('Your phones', null, bx(phones)), gr('Your computers', null, bx(st.computers.map(row))), $('p', { cls: 'hint' }, `Everything happens on ${host().name}. Add phones and computers there.`)]
     return [
       gr('This computer', null, bx(
         $('div', { cls: 'ln' }, $('span', { cls: 'pc' }, icon(me.kind || 'desktop')), $('span', { cls: 'x' }, $('b', {}, me.name), $('small', {}, st.here.host ? 'Connected to ' + host().name : others.length ? 'Runs your bots and talks to the AI' : 'Your bots live here')), btn('Rename', async () => { await renamePC(); re() })),
@@ -464,7 +435,6 @@ const TABS = {
         st.here.host && ln('Connection', st.here.hostVersion && st.here.hostVersion !== st.here.version ? `${host().name} has version ${ver(st.here.hostVersion)}, this one has ${ver(st.here.version)}. Update both.` : 'Over Tailscale or Meshnet, encrypted', btn('Disconnect', async () => { if (await confirmBox('Disconnect from ' + host().name + '?', 'This computer goes back to its own bots. Nothing on ' + host().name + ' changes.', 'Disconnect')) { await api('leave', {}); location.reload() } }, 'bad')))),
       network(),
       others.length > 0 && gr('Your other computers', null, bx(others.map(row))),
-      gr('Phones', null, bx(phones, ln('Add a phone', 'The same Hench, on your home screen. Needs Tailscale.', btn('Add', () => addPhone(re))))),
       !st.here.host && gr('Link', null, bx(
         ln('Add a computer', `Its Hench window shows these bots, and they can work on it too. ${me.name} stays the brain.`, btn('Get a code', () => showCode(re), others.length ? '' : 'go')),
         !others.length && ln('Connect to a main computer', 'For when the bots live somewhere else, like a Mac mini that is always on.', btn('Connect', joinHost)))),
@@ -500,7 +470,7 @@ const TABS = {
     return [$('div', { style: 'display:flex;gap:10px;margin:22px 0 16px' }, $('div', { style: 'flex:1' }, find('Search the vault', draw)), btn('Add', add, 'go')), list, lock]
   }],
   bug: ['edit', 'Report a bug', () => {
-    const os = { windows: 'Windows', darwin: 'Mac', phone: 'a phone' }, about = `Hench ${st.here.version}, ${os[st.here.os] || st.here.os}` + (st.here.host ? `, linked to a ${os[host().os] || 'computer'} with ${st.version}` : ''), b = bot(st.cur)?.group === false ? bot(st.cur) : st.bots.find(x => !x.group && !x.hidden)
+    const os = { windows: 'Windows', darwin: 'Mac' }, about = `Hench ${st.here.version}, ${os[st.here.os] || st.here.os}` + (st.here.host ? `, linked to a ${os[host().os] || 'computer'} with ${st.version}` : ''), b = bot(st.cur)?.group === false ? bot(st.cur) : st.bots.find(x => !x.group && !x.hidden)
     const t = $('textarea', { cls: 'in', rows: 6, value: bugText, maxLength: 3000, 'aria-label': 'What went wrong', placeholder: 'What did you do, what happened, and what should have happened?', oninput: e => { bugText = e.target.value } })
     const said = () => { const s = t.value.trim(); if (!s) { t.focus(); throw new Error('Say what went wrong first') } return s }, done = () => { bugText = ''; document.querySelector('.set').closest('dialog').close() }
     return [
@@ -532,7 +502,6 @@ export function settings(tab = 'general') {
     nav.replaceChildren(...Object.entries(TABS).map(([k, [, t]]) => $('button', { cls: k === tab ? 'on' : '', onclick: () => { tab = k; body.scrollTop = 0; draw() } }, t)))
     body.replaceChildren($('h2', {}, title), ...[make(draw)].flat(9).filter(Boolean))
     body.scrollTop = at
-    nav.querySelector('.on').scrollIntoView({ inline: 'center', block: 'nearest' })
   }
   const fresh = () => { if (!body.contains(document.activeElement) || !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) draw() }
   document.addEventListener('fresh', fresh)

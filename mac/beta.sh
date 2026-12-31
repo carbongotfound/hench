@@ -1,9 +1,9 @@
 #!/bin/sh
 # Puts a beta that was built and tested on the branch `tests` of the public repo into a release of the private one. Run on the
 # maker's Mac, which has the certificate: the build is locked with it, so nobody else can open it. Needs gh, signed in.
-#   sh mac/beta.sh RUN [BRANCH]     RUN is the number of the run at GitHub, BRANCH where its code is in the private repo (next)
+#   sh mac/beta.sh RUN     RUN is the number of the run at GitHub
 set -e
-run=$1 branch=${2:-next} from=carbongotfound/hench to=carbongotfound/hench-test cert=$HOME/.hench-certificate/hench.p12
+run=$1 from=carbongotfound/hench to=carbongotfound/hench-test cert=$HOME/.hench-certificate/hench.p12
 [ -n "$run" ] || { echo "Which run?"; exit 1; }
 [ -f "$cert" ] || { echo "There's no certificate in $cert. This has to run on the Mac that made it."; exit 1; }
 [ "$(gh api "repos/$from/actions/runs/$run" --jq .conclusion)" = success ] || { echo "That run didn't pass, so nothing gets released."; exit 1; }
@@ -17,5 +17,5 @@ mkdir "$t/out"; tar xf "$t/apps.tar" -C "$t/out"; cd "$t/out"; shasum -a 256 -c 
 unzip -q Hench-Mac.zip -d "$t/app"; codesign --verify --deep --strict "$t/app/Hench.app"; v=v$("$t/app/Hench.app/Contents/MacOS/Hench" --version)
 case "$v" in v*-beta.*) ;; *) echo "$v isn't a beta, so this stops here."; exit 1;; esac
 if gh release view "$v" -R "$to" >/dev/null 2>&1; then echo "$v is out already."; exit 1; fi
-gh release create "$v" Hench-Setup.exe Hench.exe Hench.dmg Hench-Mac.zip -R "$to" --target "$(gh api "repos/$to/commits/$branch" --jq .sha)" --title "Hench ${v#v}" --notes "Beta" --prerelease --latest=false
+gh release create "$v" Hench-Setup.exe Hench.exe Hench.dmg Hench-Mac.zip -R "$to" --target "$(gh api "repos/$to/commits/next" --jq .sha)" --title "Hench ${v#v}" --notes "Beta" --prerelease --latest=false
 echo "Done. Your computers offer $v within the hour, or right away with Settings, General, Check now."

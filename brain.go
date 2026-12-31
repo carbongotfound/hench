@@ -762,9 +762,6 @@ func history(b *Bot, chat, task string) []LMsg {
 					}
 				}
 			}
-			if i == len(recent)-1 && isPhone(m.Via) {
-				text = "[sent from their phone, so \"here\" is none of the computers]\n" + text
-			}
 			if i == len(recent)-1 && m.Via != "" {
 				for _, d := range S.Cfg.Devices {
 					if d.ID == m.Via {
