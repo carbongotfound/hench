@@ -12,11 +12,26 @@ export const $ = (tag, props = {}, ...kids) => {
   return e
 }
 
+export const phone = () => document.documentElement.classList.contains('phone')
 export async function api(path, body) {
+  if (path === 'open' && phone()) return body.text ? void open(body.text, '_blank') : hand(`/file?chat=${body.chat}&id=${body.id}&n=${body.n}&save=1`)
   const r = await fetch('/api/' + path, body === undefined ? {} : { method: 'POST', body: body instanceof Blob ? body : JSON.stringify(body) })
   const v = await r.json().catch(() => ({ error: 'Hench stopped answering. Open it again.' }))
+  if (r.status === 401 && v.out) location.replace('/phone') // this phone was removed
   if (!r.ok) throw Object.assign(new Error(v?.error || 'that failed'), { away: v?.away })
   return v
+}
+// A phone has no folders to show a file in, so it goes to the sheet where you save it or send it on.
+async function hand(url) {
+  note('Getting it…')
+  const r = await fetch(url)
+  if (!r.ok) throw new Error("Couldn't get this one. It may be gone.")
+  const b = await r.blob(), f = new File([b], decodeURIComponent((r.headers.get('X-Name') || 'file').replaceAll('+', ' ')), { type: b.type.split(';')[0] })
+  if (!navigator.canShare?.({ files: [f] })) return download(f.name, f)
+  const share = () => navigator.share({ files: [f] }).catch(x => { if (x.name !== 'AbortError') throw x })
+  try { await share() } catch { // a big one takes longer than a tap counts for
+    const d = dialog('', $('div', { cls: 'pad' }, $('h2', {}, 'Got it'), $('p', { cls: 'hint' }, f.name), $('div', { cls: 'end' }, btn('Cancel', () => d.close(), 'quiet'), btn('Save or share', () => { d.close(); return share() }, 'go'))))
+  }
 }
 // run an action from a click and say so when it fails
 export const go = fn => async e => { try { return await fn(e) } catch (x) { note(x.message) } }
@@ -32,6 +47,7 @@ const P = {
   play: 'M8 5.5v13l10-6.5z', pause: 'M9 6v12M15 6v12', clock: 'M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM12 8v4.5l3 2', page: 'M6 4h8l4 4v12H6zM14 4v4h4M9 12h6M9 15.5h6', file: 'M6 4h8l4 4v12H6zM14 4v4h4', link: 'M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.7 5.7l1-1',
   folder: 'M4 7h6l2 2h8v10H4z', key: 'M8 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM12 12h8v3M16.5 12v2.5', shield: 'M12 4l7 2.5V12c0 4-3 6.700-7 8-4-1.300-7-4-7-8V6.500z', brain: 'M5 5h14v11H12l-4 4v-4H5zM9 9.500h6M9 12.500h4', plug: 'M9 4v5M15 4v5M6 9h12v2a6 6 0 0 1-12 0zM12 17v3.500', chart: 'M5 20V11M12 20V4M19 20v-6', keys: 'M3 7h18v10H3zM7 10.500h.01M10.500 10.500h.01M14 10.500h.01M17 10.500h.01M8 14h8', book: 'M5 5h6a2 2 0 0 1 1 1 2 2 0 0 1 1-1h6v13h-6l-1 1-1-1H5zM12 6v12', cpu: 'M7 7h10v10H7zM10 4v3M14 4v3M10 17v3M14 17v3M4 10h3M4 14h3M17 10h3M17 14h3', people: 'M9 11.500a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM3.500 19a5.500 5.500 0 0 1 11 0M15.500 6a3 3 0 0 1 0 5.500M17 14.500a5 5 0 0 1 3.500 4.500', dice: 'M5 5h14v14H5zM9 9h.01M15 15h.01M12 12h.01', out: 'M13 5h6v6M19 5l-8 8M17 14v5H5V7h5', grid: 'M4.500 4.500h6v6h-6zM13.500 4.500h6v6h-6zM4.500 13.500h6v6h-6zM16.500 13.500v6M13.500 16.500h6', user: 'M12 11.500a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7ZM5 20a7 7 0 0 1 14 0', lock: 'M6.500 11h11v8.500h-11zM9 11V8a3 3 0 0 1 6 0v3', bot: 'M5 9h14v10H5zM12 5.500V9M9.500 13v1.500M14.500 13v1.500M2.500 13v2.500M21.500 13v2.500', min: 'M5 12h14', max: 'M5.500 5.500h13v13h-13z',
   mini: 'M5.500 8.500h13a1.500 1.500 0 0 1 1.500 1.500v5a1.500 1.500 0 0 1-1.500 1.500h-13A1.500 1.500 0 0 1 4 15v-5a1.500 1.500 0 0 1 1.500-1.500ZM16.500 12.500h.01M8 16.500v1.500M16 16.500v1.500', laptop: 'M6 6h12v9H6zM3 18.500h18M4 18.500L6 15M20 18.500L18 15', desktop: 'M4 5h16v10.500H4zM12 15.500V19M8.500 19.500h7', link2: 'M9 8H7a4 4 0 0 0 0 8h2M15 8h2a4 4 0 0 1 0 8h-2M8.500 12h7',
+  phone: 'M8 3.500h8A1.500 1.500 0 0 1 17.500 5v14a1.500 1.500 0 0 1-1.500 1.500H8A1.500 1.500 0 0 1 6.500 19V5A1.500 1.500 0 0 1 8 3.500ZM11 17.500h2', share: 'M12 14V4M8.500 7L12 3.500 15.500 7M7.500 10.500H6V20h12v-9.500h-1.500',
   left: 'M14.500 6l-6 6 6 6', right: 'M9.500 6l6 6-6 6',
 }
 export function icon(name) {
@@ -147,7 +163,7 @@ export function dialog(cls, ...kids) {
   document.body.append(d)
   d.tabIndex = -1
   d.showModal()
-  if (document.activeElement?.tagName === 'BUTTON') d.focus() // no ring around the close button
+  if (document.activeElement?.tagName === 'BUTTON') { d.focus(); d.scrollTop = 0 } // no ring around the close button, and not scrolled down to one
   return d
 }
 export const confirmBox = (title, text, yes, bad = true) => new Promise(ok => {
@@ -223,7 +239,8 @@ export const sel = (label, opts, value, set) => { const e = select(opts, value, 
 export const chips = (opts, value, set) => { const e = seg(opts, value, set); e.className = 'chips'; return e }
 export const find = (label, oninput) => $('label', { cls: 'find' }, icon('search'), $('input', { placeholder: label, 'aria-label': label, oninput: e => oninput(e.target.value.trim().toLowerCase()) }))
 export const select = (opts, value, onchange) => $('select', { cls: 'in', onchange: go(e => onchange(e.target.value)) }, opts.map(([v, t]) => $('option', { value: v, selected: v === value }, t)))
-export const pickFile = (accept, many) => new Promise(ok => { const i = $('input', { type: 'file', accept, multiple: many, onchange: () => ok([...i.files]) }); i.click() })
+let picking // a phone forgets a box nobody holds on to
+export const pickFile = (accept, many) => new Promise(ok => { const i = picking = $('input', { type: 'file', accept, multiple: many, onchange: () => ok([...i.files]) }); i.click() })
 export function download(name, text) {
   const a = $('a', { href: URL.createObjectURL(new Blob([text])), download: name })
   a.click()

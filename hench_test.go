@@ -784,7 +784,7 @@ func TestSounds(t *testing.T) {
 	_, b := setup(t, func(int, string) (string, [][2]string) { return "Hi.", nil })
 	c := make(chan []byte, 200)
 	hub.mu.Lock()
-	hub.clients[c], hub.last, hub.views[""] = "", "", view{b.ID, true}
+	hub.clients[c], hub.last, hub.views[""] = "", "", view{chat: b.ID, focus: true}
 	hub.mu.Unlock()
 	defer func() {
 		hub.mu.Lock()

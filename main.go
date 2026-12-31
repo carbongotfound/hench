@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-const version = "0.2.0"
+const version = "0.3.0-beta.5"
 
 var port int
 
@@ -77,10 +77,12 @@ func main() {
 	expireAll()
 	mux := routes()
 	meshDoor = door(mux)
+	phoneDoor.app = mux
 	srv := &http.Server{Handler: handler(mux), ReadHeaderTimeout: 10 * time.Second}
 	go srv.Serve(l)
 	go hosting(meshDoor)
 	go stayLinked()
+	go phonesUp()
 	go clock(context.Background())
 	go keepUpdated()
 	sig := make(chan os.Signal, 1)

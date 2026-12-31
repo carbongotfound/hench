@@ -7,6 +7,7 @@ import { hill, redrawHills, snow } from './scene.js'
 import { play } from './sound.js'
 import { afterUpdate, older as oldVersion } from './news.js'
 import { apps } from './apps.js'
+import { canRing, ringOn, keepRinging } from './ring.js'
 import { CREW } from './crew.js'
 
 export const st = { cur: '', msgs: [], more: false, live: {}, runs: {}, open: {}, page: '' }
@@ -18,7 +19,8 @@ const people = () => st.bots.filter(b => !b.group)
 export async function load() {
   const [s, here] = await Promise.all([api('state'), api('here')])
   st.here = here
-  for (const k of ['bots', 'routines', 'skills', 'facts', 'vault', 'runs']) s[k] ||= [] // Go sends an empty list as null
+  document.documentElement.classList.toggle('phone', !!here.phone)
+  for (const k of ['bots', 'routines', 'skills', 'facts', 'vault', 'runs', 'phones']) s[k] ||= [] // Go sends an empty list as null
   for (const k of ['providers', 'apps', 'rules']) s.config[k] ||= []
   s.days ||= {}
   Object.assign(st, s, { runs: Object.fromEntries(s.runs.map(r => [r.chat + '|' + r.bot, r])) })
@@ -89,7 +91,7 @@ export function drawRail() {
   const tile = b => $('button', { cls: 'tile' + (b.id === st.cur ? ' on' : '') + (b.pinned ? ' big' : ''), 'data-id': b.id, 'aria-label': b.name + (b.unread ? `, ${b.unread} new` : ''), 'aria-current': b.id === st.cur && 'true',
     onclick: () => { hideCard(); show(b.id) }, oncontextmenu: e => { e.preventDefault(); hideCard(); botMenu(b, e.clientX, e.clientY) },
     onmouseenter: e => hoverCard(b, e.currentTarget), onmouseleave: hideCard,
-    draggable: 'true', ondragstart: e => { hideCard(); dragged = b.id; e.dataTransfer.setData('text/plain', b.name); e.dataTransfer.effectAllowed = 'move' }, ondragend: () => { dragged = ''; mark() }, ondragover: e => mark(e, b), ondrop: go(e => { e.preventDefault(); const id = dragged, after = below(e); mark(); return id && id !== b.id && moveBot(id, b.id, after) }) },
+    draggable: String(!st.here.phone), ondragstart: e => { hideCard(); dragged = b.id; e.dataTransfer.setData('text/plain', b.name); e.dataTransfer.effectAllowed = 'move' }, ondragend: () => { dragged = ''; mark() }, ondragover: e => mark(e, b), ondrop: go(e => { e.preventDefault(); const id = dragged, after = below(e); mark(); return id && id !== b.id && moveBot(id, b.id, after) }) },
     face(b, mood(b)), $('b', {}, b.name), b.unread > 0 && $('span', { cls: 'dot' }, b.unread > 9 ? '9+' : b.unread))
   const pins = list.filter(b => b.pinned), others = list.filter(b => !b.pinned)
   let sec = ''
@@ -174,7 +176,7 @@ let waitTill = 0
 const askHere = async () => {
   try {
     await freshHere()
-    if (!st.config?.ready || !behind() || Date.now() < waitTill) return
+    if (st.here.phone || !st.config?.ready || !behind() || Date.now() < waitTill) return
     if (!st.here.update && oldVersion(st.here.version, behind())) { waitTill = Date.now() + 6e5; await api('update', { do: 'check' }); await freshHere() }
   } catch {} // the button on top says what's wrong when it's pressed
 }
@@ -191,6 +193,7 @@ export async function importBot() {
 }
 let card, cardT
 function hoverCard(b, tile) {
+  if (st.here.phone) return
   hideCard() // the tile may have been redrawn under the mouse, and then nobody left the old one
   cardT = setTimeout(() => {
     if (!tile.isConnected) return
@@ -280,7 +283,7 @@ export async function show(id, around, stay) {
     else { log.replaceChildren(); drawBusy() }
   }
   drawRail(); drawPill(); drawComp(); drawPage()
-  if (!around) { toEnd(); comp.querySelector('textarea')?.focus() }
+  if (!around) { toEnd(); st.here.phone || comp.querySelector('textarea')?.focus() } // on a phone the keyboard would jump up
   tellView()
   const r = await api('chat/' + id + (around ? '?around=' + around : ''))
   if (came !== mine) return // another click since
@@ -320,7 +323,8 @@ function drawPill() {
   pill.style.display = b ? '' : 'none'
   if (!b) return
   pill.replaceChildren($('h1', {}, b.name), $('small', {}, sub(b)),
-    b.group ? tabs([TABS[0], PAGES[2], TABS[3]], st.page, '') : tabs(TABS, PAGES.some(([k]) => k === st.page) ? 'settings' : st.page, ''))
+    b.group ? tabs([TABS[0], PAGES[2], TABS[3]], st.page, '') : tabs(TABS, PAGES.some(([k]) => k === st.page) ? 'settings' : st.page, ''),
+    st.here.phone ? ib('more', 'More for ' + b.name, e => { const r = e.currentTarget.getBoundingClientRect(); botMenu(b, r.right, r.bottom + 4) }) : '')
 }
 let width = innerWidth, trail = [], spot = -1
 addEventListener('resize', () => { if ((width > 760) !== (innerWidth > 760)) { drawRail(); drawPill() } width = innerWidth })
@@ -383,9 +387,10 @@ const kindOf = name => { const x = /\.([a-z0-9]+)$/i.exec(name)?.[1].toLowerCase
 const openFile = (f, id, n) => f.page ? viewer(f.page, id, n, true) : kindOf(f.name) ? viewer(f.name, id, n) : api('open', { chat: st.cur, id, n })
 const READ = 512 << 10 // enough to read, and a huge log doesn't choke the window
 function inside(kind, title, url, open) {
-  const cant = why => box.replaceChildren($('div', { cls: 'cant' }, $('p', {}, why), btn('Open it in its own app', open)))
+  const cant = why => box.replaceChildren($('div', { cls: 'cant' }, $('p', {}, why), btn(st.here.phone ? 'Save or share' : 'Open it in its own app', open)))
   const box = $('div', { cls: kind === 'text' ? 'read' : 'imgbox' })
   if (kind === 'video' || kind === 'audio') box.append($(kind, { src: url, controls: true, autoplay: true, onerror: () => cant("This one doesn't play in here.") }))
+  else if (kind === 'pdf' && st.here.phone) cant('A PDF only shows its first page in here.') // iPhones do that in any page
   else if (kind === 'pdf') box.append($('iframe', { src: url, title }))
   else if (kind === 'text') fetch(url, { headers: { Range: `bytes=0-${READ - 1}` } }).then(async r => {
     if (!r.ok && r.status !== 416) throw 0 // 416: the file is empty
@@ -398,7 +403,7 @@ function inside(kind, title, url, open) {
 export function viewer(title, id, n, page) {
   const chat = st.cur, url = src(id, n)
   const here = st.here.host ? 'Save to Downloads' : 'Show in folder', frame = page && $('iframe', { src: url, title }), d = dialog('view', $('header', {}, $('span', {}, title),
-    ib('out', page ? 'Open in your browser' : 'Open in its own app', () => api('open', { chat, id, n })), ib('folder', here, () => api('open', { chat, id, n, on: true })), ib('x', 'Close', () => d.close())),
+    st.here.phone ? ib('share', 'Save or share', () => api('open', { chat, id, n })) : [ib('out', page ? 'Open in your browser' : 'Open in its own app', () => api('open', { chat, id, n })), ib('folder', here, () => api('open', { chat, id, n, on: true }))], ib('x', 'Close', () => d.close())),
     frame ? (frame.setAttribute('sandbox', 'allow-scripts allow-forms'), frame) : inside(kindOf(title), title, url, go(() => api('open', { chat, id, n }))))
   if (!page) return
   const hear = go(async e => { // a page may only ask for a routine by name, and the person confirms
@@ -411,7 +416,7 @@ export function viewer(title, id, n, page) {
   d.addEventListener('close', () => removeEventListener('message', hear))
 }
 function fileView(m, f, n) {
-  const kind = kindOf(f.name), at = { title: f.name, onclick: go(() => openFile(f, m.id, n)), oncontextmenu: e => { e.preventDefault(); menu(e.clientX, e.clientY, [['out', f.page ? 'Open in your browser' : 'Open in its own app', () => api('open', { chat: st.cur, id: m.id, n })], ['folder', st.here.host ? 'Save to Downloads' : 'Show in folder', () => api('open', { chat: st.cur, id: m.id, n, on: true })]]) } }
+  const kind = kindOf(f.name), at = { title: f.name, onclick: go(() => openFile(f, m.id, n)), oncontextmenu: e => { e.preventDefault(); menu(e.clientX, e.clientY, st.here.phone ? [['share', 'Save or share', () => api('open', { chat: st.cur, id: m.id, n })]] : [['out', f.page ? 'Open in your browser' : 'Open in its own app', () => api('open', { chat: st.cur, id: m.id, n })], ['folder', st.here.host ? 'Save to Downloads' : 'Show in folder', () => api('open', { chat: st.cur, id: m.id, n, on: true })]]) } }
   if (kind === 'image' && !/\.svg$/i.test(f.name)) return $('button', { cls: 'pic', ...at }, $('img', { src: src(m, n), alt: f.name, loading: 'lazy' }))
   if (kind === 'video') return $('button', { cls: 'pic vid', 'aria-label': 'Play ' + f.name, ...at }, $('video', { src: src(m, n) + '#t=0.1', preload: 'metadata', muted: true, tabIndex: -1 }), icon('play'))
   return $('button', { cls: 'file', ...at },
@@ -607,7 +612,7 @@ function keepDraft(id) {
 }
 function drawComp() {
   const b = bot(st.cur)
-  const keep = comp.querySelector('textarea')?.dataset.chat === b.id, d = draft(b)
+  const was = comp.querySelector('textarea'), keep = was?.dataset.chat === b.id, typing = keep && was === document.activeElement, d = draft(b)
   const t = $('textarea', { placeholder: 'Tell ' + b.name + ' what to do', spellcheck: !localStorage.nospell, value: d.text, rows: 1, 'aria-label': 'Message ' + b.name })
   t.dataset.chat = b.id
   const grow = () => {
@@ -627,6 +632,7 @@ function drawComp() {
     const text = t.value.trim(), up = d.files, reply = st.quote?.id
     if (!text && !up.length) return
     if (!up.every(f => f.path)) return note('Still copying a file, one second')
+    if (st.here.phone) t.blur() // the keyboard goes, so you see the answer
     const open = st.msgs.filter(m => m.card?.kind === 'approve' && m.card.state === 'open'), say = !up.length && /^(yes|yep|yeah|ok|okay|sure|do it|go ahead|allow|no|nope|don'?t)[.!]*$/i.exec(text)
     const no = /^(n|d)(?!o it)/i.test(text)
     if (say && !no && open.length === 1 && (open[0].card.warn || !/^(send|ask)$/.test(open[0].card.sort))) return note('This one needs the ' + (YES[open[0].card.sort] || 'Allow') + ' button') // a stray ok must never buy or delete
@@ -653,7 +659,7 @@ function drawComp() {
   })
   t.addEventListener('keydown', e => {
     if (sug.isConnected && pickKey(e)) return
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && (e.ctrlKey || !localStorage.ctrlSend)) { e.preventDefault(); send() }
+    if (e.key === 'Enter' && !e.shiftKey && !st.here.phone && !e.isComposing && (e.ctrlKey || !localStorage.ctrlSend)) { e.preventDefault(); send() }
     if (e.key === 'Escape') { if (st.quote) { st.quote = null; drawComp() } else if (runsIn(b.id).length) api('stop', { chat: b.id }) }
     if (e.key === 'ArrowUp' && !t.value && st.msgs.length) { const m = st.msgs.findLast(m => m.from === 'me'); if (m) { e.preventDefault(); t.value = d.text = m.text; grow(); keepDraft(b.id) } }
   })
@@ -665,7 +671,7 @@ function drawComp() {
   drawLimit()
   if (!stick) comp.append(down)
   requestAnimationFrame(grow)
-  if (keep || document.activeElement === body) t.focus()
+  if (st.here.phone ? typing : keep || document.activeElement === body) t.focus()
   comp.act = act
   act()
 }
@@ -784,8 +790,18 @@ export function palette(only) {
 }
 
 // ---- live updates ----
-const tellView = () => st.cur && api('view', { chat: st.cur, on: document.hasFocus() && !document.hidden }).catch(() => {})
+const looks = () => !document.hidden && (st.here?.phone || document.hasFocus())
+let toldAt = 0
+const tellView = () => {
+  if (!st.cur) return
+  toldAt = Date.now()
+  if (st.here.phone && document.hidden) return navigator.sendBeacon('/api/view', JSON.stringify({ chat: st.cur, on: false })) // the phone is about to freeze this page
+  return api('view', { chat: st.cur, on: looks() }).catch(() => {})
+}
 for (const e of ['focus', 'blur']) addEventListener(e, tellView)
+// So it knows whether somebody's really here. If not, notifications go to the phone, also when a window was left open somewhere.
+for (const e of ['pointerdown', 'pointermove', 'keydown']) addEventListener(e, () => { if (looks() && Date.now() - toldAt > 2e4) tellView() }, { passive: true })
+setInterval(() => st.here?.phone && !document.hidden && tellView(), 15e3)
 document.addEventListener('visibilitychange', tellView)
 let later
 const refresh = () => { clearTimeout(later); later = setTimeout(async () => { try { await load(); redraw(); document.dispatchEvent(new Event('fresh')) } catch {} }, 60) }
@@ -793,7 +809,7 @@ const refresh = () => { clearTimeout(later); later = setTimeout(async () => { tr
 const on = {
   msg({ chat, msg }) {
     if (msg.text || msg.card || msg.files) { st.last[chat] = { text: (msg.text || msg.card?.title || msg.files?.[0]?.name || '').slice(0, 160), t: msg.t, from: msg.from }
-      const b = bot(chat); if (b && msg.from !== 'me' && !st.seen?.[msg.id] && (chat !== st.cur || !document.hasFocus())) { b.unread++ } }
+      const b = bot(chat); if (b && msg.from !== 'me' && !st.seen?.[msg.id] && (chat !== st.cur || !looks())) { b.unread++ } }
     ;(st.seen ||= {})[msg.id] = 1
     if (msg.err) (st.failed ||= {})[msg.from] = 1
     drawRail()
@@ -850,13 +866,24 @@ const on = {
   goto({ chat }) { if (chat && bot(chat)) show(chat) },
   bots: refresh, facts: refresh, routines: refresh, config: refresh,
 }
+let es, slept = 0
 function listen() {
-  const es = new EventSource('/api/events')
+  es?.close()
+  es = new EventSource('/api/events')
   es.onmessage = e => { const v = JSON.parse(e.data); on[v.type]?.(v) }
-  es.onerror = () => { gone(true); if (es.readyState === 2) setTimeout(listen, 2500) } // a refused stream never tries again by itself
-  es.onopen = async () => { if (st.lost) { const v = st.version; gone(false); await load(); if (st.version !== v) return location.reload(); for (const k in kept) delete kept[k]; st.cur ? show(st.cur) : redraw(); freshHere(); ahead() } } // missed updates: read everything again
+  es.onerror = () => { st.here.phone ? soon() : gone(true); if (es.readyState === 2) setTimeout(listen, 2500) } // a refused stream never tries again by itself
+  es.onopen = async () => { clearTimeout(soonT); soonT = 0; if (st.lost || slept) { slept = 0; const v = st.version; gone(false); await load(); if (st.version !== v) return location.reload(); for (const k in kept) delete kept[k]; st.cur ? show(st.cur) : redraw(); freshHere(); ahead() } } // missed updates: read everything again
 }
 
+// A phone cuts the line whenever it's put away. Coming back it only takes a moment, so nothing is said about that.
+let soonT = 0
+const soon = () => { soonT ||= setTimeout(() => { soonT = 0; api('here').catch(() => gone(true)) }, 3000) }
+document.addEventListener('visibilitychange', () => {
+  if (!st.here?.phone) return
+  if (document.hidden) slept = Date.now()
+  else if (slept && Date.now() - slept > 3000) listen() // the old line can look fine and be dead
+  else slept = 0
+})
 const lostBar = $('div', { cls: 'lost', role: 'status' })
 function gone(is) {
   if (!!st.lost === is) return
@@ -910,6 +937,7 @@ if (window.henchWin) {
 }
 // Says what's wrong with the way to the host, with a button for what can be started here. This computer's half of it Hench can see by itself.
 async function netSays(name, host) {
+  if (st.here?.phone) return { say: `Is Tailscale on here, and is ${host} awake?`, off: true, start: [] }
   const r = await api('mesh', {}).catch(() => null)
   if (!r) return { say: 'Check that Tailscale or NordVPN Meshnet is running on both computers.', off: false, start: [] }
   const on = [r.tailscale.length && 'Tailscale', r.meshnet.length && 'NordVPN Meshnet'].filter(Boolean)
@@ -939,9 +967,66 @@ async function asleep() {
   look(); setInterval(look, 5000)
   setInterval(async () => { try { await api('state'); location.reload() } catch {} }, 3000)
 }
+// ---- on a phone ----
+function thumbs() {
+  document.head.append($('meta', { name: 'theme-color', content: '#0d1533' }))
+  // Holding a finger on something is its right click. iPhones don't say so by themselves.
+  let t, at, long = false
+  const off = () => clearTimeout(t)
+  addEventListener('touchstart', e => {
+    off(); long = false
+    const p = e.touches[0], on = e.target
+    at = [p.clientX, p.clientY]
+    if (e.touches.length > 1 || !on.closest('.tile, .sec, .pill, .file, .pic')) return
+    t = setTimeout(() => {
+      long = true
+      on.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: at[0], clientY: at[1] + 12 }))
+    }, 420)
+  }, { passive: true })
+  addEventListener('touchmove', e => { const p = e.touches[0]; if (Math.hypot(p.clientX - at[0], p.clientY - at[1]) > 9) off() }, { passive: true })
+  addEventListener('touchend', e => { off(); if (long) e.preventDefault() }, { passive: false }) // letting go of it isn't a tap
+  addEventListener('touchcancel', off)
+  // A tap on a message shows what you can do with it.
+  log.addEventListener('click', e => {
+    const m = e.target.closest('.msg'), had = m?.classList.contains('tap')
+    if (e.target.closest('button, a, input, textarea, summary, .card') || String(getSelection())) return
+    log.querySelector('.tap')?.classList.remove('tap')
+    if (m && !had) m.classList.add('tap')
+  })
+  // The keyboard lies over the page and shoves it up, so the page becomes as tall as what's left and goes to where the phone looks.
+  // On the home screen innerHeight shrinks along with it, so it's compared with the tallest it ever was.
+  const v = visualViewport, root = document.documentElement, tall = {}
+  const fit = () => {
+    const full = tall[innerWidth] = Math.max(tall[innerWidth] || 0, v.height), was = root.classList.contains('kb')
+    const up = v.height < full - 120 && !!document.activeElement?.matches('input, textarea')
+    root.classList.toggle('kb', up)
+    for (const [k, px] of [['--vh', v.height], ['--vt', v.pageTop], ['--vo', v.offsetTop]]) up ? root.style.setProperty(k, Math.round(px) + 'px') : root.style.removeProperty(k)
+    if (was && !up) { scrollTo(0, 0); setTimeout(settle, 400) }
+  }
+  const settle = () => { // afterwards it can stay short until the page is laid out anew
+    if (root.classList.contains('kb')) return
+    if (v.pageTop > 0) scrollTo(0, 0) // or shoved up a little
+    if (v.height > tall[innerWidth] - 20 && v.pageTop < 1) return
+    const at = [...document.querySelectorAll('.scroll, .page, .bots, .set > section')].map(e => [e, e.scrollTop, e.scrollLeft])
+    document.body.style.display = 'none'; document.body.offsetHeight; document.body.style.display = ''
+    for (const [e, y, x] of at) { e.scrollTop = y; e.scrollLeft = x }
+  }
+  for (const e of ['resize', 'scroll']) v.addEventListener(e, fit)
+  for (const e of ['focusin', 'focusout']) addEventListener(e, () => setTimeout(fit, 60)) // later, because sending swaps the box for a new one
+  fit()
+  navigator.serviceWorker?.register('/sw.js').then(keepRinging).catch(() => {})
+  navigator.serviceWorker?.addEventListener('message', e => bot(e.data.chat) && show(e.data.chat))
+}
+function askRing() { // once, by Guv
+  if (!canRing() || Notification.permission !== 'default' || localStorage.noRing) return
+  const box = $('div', { cls: 'nudge', role: 'status' }, $('span', { cls: 'who' }, avatar(CREW[0].avatar)), $('div', {}, $('b', {}, 'Want a ping?'), $('p', {}, "When we're done or need you, also with your phone locked."),
+    $('div', { cls: 'end' }, btn('Not now', () => { localStorage.noRing = '1'; box.remove() }, 'quiet'), btn('Turn on', async () => { try { await ringOn(); note("Done. I'll ping you.") } finally { box.remove() } }, 'go'))))
+  body.append(box)
+}
 body.append(rail, main)
 try {
   await load()
+  if (st.here.phone) thumbs()
   listen()
   const arrive = !st.config.ready && await start() // the first run hands over once the app is drawn under it
   drawRail()
@@ -951,6 +1036,7 @@ try {
   ahead()
   askHere()
   drawUpdate()
+  if (st.here.phone) setTimeout(askRing, 1200)
   setTimeout(() => document.querySelector('dialog[open]') || afterUpdate(st.version, !!arrive), arrive ? 0 : 900)
   if (arrive) requestAnimationFrame(() => requestAnimationFrame(arrive)) // a bot rounds its size to whole pixels one frame after it's drawn
 } catch (x) { x.away ? await asleep() : body.replaceChildren($('p', { style: 'margin:auto;grid-area:1/1/-1/-1' }, 'Hench could not start: ' + x.message)) }
