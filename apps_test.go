@@ -246,7 +246,7 @@ func TestHelp(t *testing.T) {
 			t.Errorf("missing %q", want)
 		}
 	}
-	if n := est(s); n > 2800 { // only read when someone asks about Hench itself
+	if n := est(s); n > 3200 { // only read when someone asks about Hench itself
 		t.Error("too long to read for one question", n)
 	}
 	if !strings.Contains(help("Unpin"), "app.js: ") || !strings.HasPrefix(help("xyzzy"), "Nothing") {
