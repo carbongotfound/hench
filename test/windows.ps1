@@ -11,6 +11,8 @@ Need (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Hench.lnk") 
 Need ((Get-ItemProperty $key).DisplayVersion -eq $v) 'in installed apps'
 Start-Sleep 10
 Need (@(Get-Process Hench).Count -ge 2) 'the window is open'
+$d = Invoke-RestMethod "http://127.0.0.1:$($c.port)/api/voice" -Method Post -Body '{"do":"view"}' -WebSession $s
+Need ($d.models.Count -eq 4 -and -not $d.on) "dictation is in there, and off: $($d.models[0].name), $($d.models[0].megabytes) MB with the engine"
 New-Item -Force -ItemType Directory shots | Out-Null
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $p = New-Object System.Drawing.Bitmap $b.Width, $b.Height

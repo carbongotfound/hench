@@ -228,6 +228,7 @@ func routes() *http.ServeMux {
 	auth("GET /file", serveFile)
 	auth("GET /api/icon", siteIcon)
 	auth("POST /api/upload", upload)
+	auth("POST /api/hear", voiceHear)
 	get := func(path string, fn func(*http.Request) (any, error)) {
 		auth("GET "+path, func(w http.ResponseWriter, q *http.Request) { reply(w)(fn(q)) })
 	}
@@ -247,6 +248,7 @@ func routes() *http.ServeMux {
 	do("/api/here", setHere)
 	do("/api/screens", screens)
 	do("/api/watch", watch)
+	do("/api/voice", voiceDo)
 	do("/api/join", join)
 	do("/api/leave", leave)
 	do("/api/find", findHosts)

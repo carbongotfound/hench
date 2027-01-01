@@ -280,6 +280,15 @@ func fatal(s string) {
 	}
 }
 
+// voiceExe is the program behind dictation, next to this one in the Mac app.
+func voiceExe() (string, error) {
+	exe, _ := os.Executable()
+	if exe = filepath.Join(filepath.Dir(exe), "HenchVoice"); missing(exe) {
+		return "", errors.New("this build of Hench has no dictation in it")
+	}
+	return exe, nil
+}
+
 // ---- the window ----
 //
 // mac/window.swift is a program of its own next to this one. A build without it uses a browser window without the browser around it.

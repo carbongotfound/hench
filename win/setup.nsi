@@ -41,7 +41,7 @@ Section
   WriteRegStr HKCU "${KEY}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
   WriteRegDWORD HKCU "${KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${KEY}" "NoRepair" 1
-  WriteRegDWORD HKCU "${KEY}" "EstimatedSize" 11500
+  WriteRegDWORD HKCU "${KEY}" "EstimatedSize" 16000
   Exec '"$INSTDIR\Hench.exe"'
 SectionEnd
 
@@ -53,6 +53,9 @@ Section Uninstall
   Delete "$INSTDIR\Hench.new.exe"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
+  ; speech models and their engine, up to 2 GB, and they can be downloaded again
+  RMDir /r "$APPDATA\Hench\voice\models"
+  RMDir /r "$APPDATA\Hench\voice\engine"
   Delete "$SMPROGRAMS\Hench.lnk"
   Delete "$DESKTOP\Hench.lnk"
   DeleteRegKey HKCU "${KEY}"

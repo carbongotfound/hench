@@ -201,9 +201,10 @@ type Config struct {
 	Docked    bool       `json:"docked,omitempty"` // put in the Mac's Dock once
 	Beta      string     `json:"beta,omitempty"`   // on or off, once a beta ran here
 	Notify    bool       `json:"notify"`
-	SearchKey string     `json:"searchKey"` // sealed, Brave Search
-	GoogleID  string     `json:"googleID"`  // the user's own Google client: Gmail, Calendar and Drive only let those in
-	GoogleKey string     `json:"googleKey"` // sealed
+	Dictate   bool       `json:"dictate,omitempty"` // the hotkeys for talking are on, on this computer
+	SearchKey string     `json:"searchKey"`         // sealed, Brave Search
+	GoogleID  string     `json:"googleID"`          // the user's own Google client: Gmail, Calendar and Drive only let those in
+	GoogleKey string     `json:"googleKey"`         // sealed
 	Ready     bool       `json:"ready"`
 	GitKey    string     `json:"gitKey"` // sealed, lets this computer fetch updates from a private repo
 

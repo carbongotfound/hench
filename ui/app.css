@@ -296,6 +296,12 @@ details.steps summary:hover { color: var(--ink); }
 .box .add { width: 34px; height: 34px; }
 .send { height: 34px; background: var(--ink); color: var(--bg); display: grid; place-items: center; border-radius: 12px; width: 36px; }
 .send:hover { background: var(--dim); }
+.bars { flex: 1; min-width: 0; height: 34px; display: flex; align-items: center; justify-content: flex-end; gap: 3px; overflow: hidden; }
+.bars i { flex: none; width: 3px; height: 3px; border-radius: 2px; background: var(--ink); }
+.box .line > .sweep { flex: 1; align-self: center; padding-left: 4px; }
+.box .line > .pct { align-self: center; }
+.keys { display: flex; gap: 4px; }
+.keys kbd { font: inherit; font-size: 13.5px; padding: 2px 8px; border: 1px solid var(--ring); border-radius: 7px; background: var(--tile); }
 .send path { stroke-width: 2.4; }
 .send[aria-label=Stop] path { fill: currentColor; }
 .send:disabled { background: var(--tile); color: var(--faint); cursor: default; }

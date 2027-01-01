@@ -9,6 +9,7 @@ import { afterUpdate, older as oldVersion } from './news.js'
 import { apps } from './apps.js'
 import { canRing, ringOn, keepRinging } from './ring.js'
 import { CREW } from './crew.js'
+import { record } from './mic.js'
 
 export const st = { cur: '', msgs: [], more: false, live: {}, runs: {}, open: {}, page: '' }
 export const bot = id => st.bots.find(b => b.id === id)
@@ -628,6 +629,7 @@ function drawComp() {
     end.replaceChildren(run && idle ? $('button', { cls: 'send', title: 'Stop (Esc)', 'aria-label': 'Stop', onclick: go(() => api('stop', { chat: b.id })) }, icon('stop')) : $('button', { cls: 'send', title: run ? 'Send now, it reads this while working' : 'Send', 'aria-label': 'Send', disabled: idle, onclick: send }, icon('up')))
   }
   const end = $('span', { cls: 'end' })
+  if (talking?.chat === b.id) return comp.replaceChildren($('div', { cls: 'box' }, talking.row)) // the message is still there, it's drawn again after
   const send = go(async () => {
     const text = t.value.trim(), up = d.files, reply = st.quote?.id
     if (!text && !up.length) return
@@ -667,7 +669,7 @@ function drawComp() {
   comp.replaceChildren($('div', { cls: 'box' },
     st.quote && $('div', { cls: 'top' }, icon('reply'), $('span', {}, who(st.quote.from) + ': ' + (st.quote.text || st.quote.files?.[0]?.name || '')), ib('x', 'Cancel reply', () => { st.quote = null; drawComp() }, 's')),
     d.files.length > 0 && $('div', { cls: 'up' }, d.files.map(f => $('div', { cls: 'chip' + (f.url ? ' img' : ''), title: f.name }, f.url && $('img', { src: f.url, alt: '' }), $('span', {}, f.name), ib('x', 'Remove', () => { d.files = d.files.filter(x => x !== f); keepDraft(b.id); drawComp() }, 's')))),
-    $('div', { cls: 'line' }, ib('plus', 'Add files', async () => attach(await pickFile('', true)), 'add'), t, end)))
+    $('div', { cls: 'line' }, ib('plus', 'Add files', async () => attach(await pickFile('', true)), 'add'), t, st.here.phone && ib('mic', 'Talk', () => talk(b.id), 'add'), end)))
   drawLimit()
   if (!stick) comp.append(down)
   requestAnimationFrame(grow)
@@ -675,6 +677,50 @@ function drawComp() {
   comp.act = act
   act()
 }
+// Talking instead of typing, on a phone. What was said goes behind what's typed already, to read before it's sent.
+let talking = null // the chat it's for and what stands in place of the message box
+async function talk(chat) {
+  if (talking) return
+  const me = talking = { chat, row: null }, over = () => { if (talking === me) talking = null; cancelAnimationFrame(me.frame); if (st.cur === chat) drawComp() }
+  const bars = $('span', { cls: 'bars', 'aria-hidden': 'true' }, Array.from({ length: 28 }, () => $('i'))), time = $('span', { cls: 'pct' }, '0:00')
+  me.row = $('div', { cls: 'line' }, ib('x', 'Cancel', () => { over(); me.rec?.drop() }, 'add'), bars, time, $('span', { cls: 'end' }, $('button', { cls: 'send', 'aria-label': 'Done talking', title: 'Done talking', onclick: () => done() }, icon('check'))))
+  drawComp()
+  const wrong = x => { over(); note(x.message); if (/Settings, Dictation/.test(x.message)) settings('dictation') }
+  me.stop = () => done() // a phone stops listening once Hench is out of sight, so that's the end of it
+  const ready = api('voice', { do: 'warm' }) // so the model loads while you talk
+  ready.catch(() => {})
+  const done = async () => {
+    if (!me.rec || me.done) return
+    me.done = true
+    cancelAnimationFrame(me.frame)
+    bars.replaceWith($('span', { cls: 'sweep', role: 'status' }, 'Writing it down')); time.remove(); me.row.querySelector('.end').remove()
+    try {
+      const text = await me.rec.text(), d = drafts[chat]
+      if (talking !== me) return // cancelled meanwhile
+      if (!text) note("Didn't catch anything. Try again a bit closer")
+      else { d.text = (d.text.trimEnd() + ' ' + text).trimStart(); keepDraft(chat) }
+      over()
+    } catch (x) { if (talking === me) wrong(x) }
+  }
+  try {
+    const rec = await record(done)
+    if (talking !== me) return rec.drop()
+    me.rec = rec
+    ready.catch(x => { if (talking === me && !me.done) { rec.drop(); wrong(x) } })
+  } catch (x) { return talking === me && wrong(x) }
+  let last = 0
+  const tick = t => {
+    me.frame = requestAnimationFrame(tick)
+    if (t - last < 70) return
+    last = t
+    const s = Math.floor((Date.now() - me.rec.since) / 1000), first = bars.firstChild
+    first.style.height = 3 + me.rec.level() * 23 + 'px'
+    bars.append(first)
+    time.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0')
+  }
+  me.frame = requestAnimationFrame(tick)
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden && talking?.rec) talking.stop?.() })
 // A warning right above the message box once a limit of the Claude plan is nearly used up. Closed, it only comes back when it gets worse.
 const limit = $('div', { cls: 'limit', role: 'status' })
 let limitT

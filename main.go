@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-const version = "0.3.0-beta.6"
+const version = "0.3.0-beta.7"
 
 var port int
 
@@ -83,6 +83,7 @@ func main() {
 	go hosting(meshDoor)
 	go stayLinked()
 	go phonesUp()
+	go voiceUp()
 	go clock(context.Background())
 	go keepUpdated()
 	sig := make(chan os.Signal, 1)

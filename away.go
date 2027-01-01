@@ -96,7 +96,7 @@ func (l *Link) request(ctx context.Context, method, path string, body io.Reader)
 func away(l *Link, w http.ResponseWriter, q *http.Request, mux http.Handler) {
 	path := q.URL.Path
 	switch path {
-	case "/open", "/api/show", "/api/quit", "/api/here", "/api/leave", "/api/mesh", "/api/update":
+	case "/open", "/api/show", "/api/quit", "/api/here", "/api/leave", "/api/mesh", "/api/update", "/api/voice":
 		mux.ServeHTTP(w, q)
 		return
 	}

@@ -470,6 +470,33 @@ const TABS = {
         !others.length && ln('Connect to a main computer', 'For when the bots live somewhere else, like a Mac mini that is always on.', btn('Connect', joinHost)))),
     ]
   }],
+  dictation: ['mic', 'Dictation', re => {
+    const v = voice, on = v?.on, said = (what, to = {}) => api('voice', { do: what, ...to }).then(x => { voice = x; re() }), picked = v?.models?.find(m => m.id === v.model)
+    const mark = $('i', { hidden: true })
+    follow(mark, re)
+    if (!v?.models) return [mark, v ? bx(ln('Dictation', v.error)) : $('p', { cls: 'hint' }, 'One second…')]
+    const keys = t => t.split('+').map(k => $('kbd', {}, k)), open = (text, what) => btn(text, () => said('open', { text: what }))
+    const pick = gr('Speech model', null, bx(v.models.map(m => ln(m.name, m.note + (m.id === v.best ? '. The one to start with' : ''),
+      m.progress != null ? $('span', { cls: 'pct' }, Math.floor(m.progress * 100) + '%') : m.id === v.model && m.ready ? $('span', { style: 'color:var(--dim)' }, 'In use') : btn(m.ready ? 'Use' : `Get, ${m.megabytes} MB`, () => said('model', { text: m.id }))))),
+      $('p', { cls: 'hint' }, `Downloads once. What you say never leaves ${st.here.phone ? 'your own devices' : 'this computer'}.`))
+    if (st.here.phone) return [mark, bx(ln('Talk instead of type', picked?.ready ? `Tap the microphone next to the message box. ${host().name} turns it into text.` : `Get a model below first. It goes on ${host().name}, not on your phone.`, icon('mic'))), pick]
+    return [mark,
+      gr('Talk instead of type', null, bx(
+        ln('Dictation', on ? 'Hold the two keys and talk, or tap them for hands-free. The text lands where your cursor is, in any app' : picked?.ready ? 'In any app, not only in here' : `In any app, not only in here. Downloads ${picked?.name} first, ${picked?.megabytes} MB`, sw('Dictation', on, x => said('on', { on: x }))),
+        on && !v.can_type && ln('Your Mac has to allow it', 'Hench needs Accessibility to hear the two keys and to type', btn('Allow', () => said('allow'), 'go')),
+        on && v.status.state !== 'ready' && ln(v.status.text, v.status.state === 'error' ? 'Pick the model again to try once more' : 'You can go on meanwhile'))),
+      on && gr('Keys', null, bx(
+        ln('Talk', 'Only types', $('span', { cls: 'keys' }, keys(v.hotkey_text)), open('Change', 'hotkey')),
+        ln('Talk and send', 'Also presses Enter when you end with "send it"', $('span', { cls: 'keys' }, keys(v.send_hotkey_text)), open('Change', 'hotkey-send')))),
+      on && gr('Without keys', null, bx(
+        ln(`Listen for "${v.wake_phrase}"`, v.wake_progress != null ? `Getting a small model for it, ${Math.floor(v.wake_progress * 100)}%` : v.wake_problem || (v.wake ? 'The microphone stays on and waits. Nothing before those words is kept' : 'Off, so the microphone is closed until you talk'), open('Change', 'wake'), sw('Listen for the wake words', v.wake, x => said('wake', { on: x }))))),
+      pick,
+      on && gr('More', null, bx(
+        ln('Microphone', '', sel('Microphone', [['', 'System default'], ...v.mics.map(m => [m.id, m.name])], v.mic || '', x => said('mic', { text: x }))),
+        ln('Words it should know', 'Names, and what it keeps getting wrong', open('Edit', 'words')),
+        ln('What you said', 'The last 20, to copy again. They stay on this computer', open('Show', 'recent'))), $('p', { cls: 'hint' }, 'The thin line at the top of your screen is dictation too. Rest the mouse on it to open it, or drag it anywhere.')),
+    ]
+  }],
   models: ['cpu', 'AI models', re => [
     st.config.providers.length > 0 && gr('Connected', null, bx(st.config.providers.map(p => ln(p.name, [CLAUDE.find(m => m[0] === p.model)?.[1].split(',')[0] || p.model || 'its default model', p.cheap && 'summaries by ' + p.cheap, p.image && 'pictures by ' + p.image].filter(Boolean).join(' · '), p.id === st.config.default ? $('span', { style: 'color:var(--dim)' }, 'Default') : btn('Make default', async () => { await cfg({ default: p.id }); re() }, 'quiet'), ib('edit', 'Edit', () => editProvider(p, KINDS.find(k => k.url && k.url === p.url), re), 's'))))),
     gr(st.config.providers.length ? 'Connect another' : 'Connect one', null, kindGrid(re)),
@@ -510,6 +537,17 @@ const TABS = {
         b && st.config.providers.length > 0 && ln(`Let ${b.name} do it`, 'Looks into it, writes the report and shows it to you before it goes out.', btn('Ask ' + b.name, async () => { const s = said(); await show(b.id); openPage(''); await api('send', { chat: b.id, text: `Report this bug in Hench on GitHub, and show me the report before you post it:\n\n${s}\n\n(${about})` }); done() })),
         ln('See what others reported', '', btn('Look', () => api('open', { text: REPO + '/issues' }), 'quiet'))))]
   }],
+}
+let voice // what dictation on this computer last said about itself
+// Keeps Settings, Dictation up to date for as long as it's in sight.
+async function follow(mark, re) {
+  await new Promise(ok => setTimeout(ok, voice ? 900 : 0)) // by then it's on the page
+  while (mark.isConnected) {
+    const v = await api('voice', { do: 'view' }).catch(x => ({ error: x.message }))
+    if (!mark.isConnected) return
+    if (JSON.stringify(v) !== JSON.stringify(voice) && document.activeElement?.tagName !== 'SELECT') { voice = v; return re() }
+    await new Promise(ok => setTimeout(ok, 900))
+  }
 }
 let bugText = '' // kept while the window is open, so nothing typed gets lost
 const pct = w => w.resets <= Date.now() ? 0 : Math.round(w.used * 100)

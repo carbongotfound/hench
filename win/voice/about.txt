@@ -1,0 +1,1 @@
+GitHub puts HenchVoice.exe.gz in here before it builds the Windows app, see build.yml. It goes into Hench.exe, because an update only replaces that one file.

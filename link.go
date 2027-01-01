@@ -646,7 +646,7 @@ func door(app http.Handler) http.Handler {
 		switch path := q.URL.Path; {
 		case strings.HasPrefix(path, "/link/"):
 			mux.ServeHTTP(w, q)
-		case path == "/open", path == "/api/open", path == "/api/show", path == "/api/quit", path == "/api/here", path == "/api/join", path == "/api/leave", path == "/api/find", path == "/api/mesh", path == "/api/update",
+		case path == "/open", path == "/api/open", path == "/api/show", path == "/api/quit", path == "/api/here", path == "/api/join", path == "/api/leave", path == "/api/find", path == "/api/mesh", path == "/api/update", path == "/api/voice", path == "/api/hear",
 			strings.HasPrefix(path, "/mcp/"), strings.HasPrefix(path, "/hook/"):
 			http.Error(w, "no", http.StatusForbidden) // those are about the computer you sit at, or only for this one
 		default:

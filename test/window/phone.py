@@ -1,6 +1,6 @@
 # A phone, the size of an iPhone 11 Pro and touch only: the way in over real https with a pretend Tailscale, every screen, and what a phone does differently.
 # Not in here, only a real iPhone has them: the home screen, Apple's notifications, its keyboard and Safari itself (BROWSER=webkit comes closest).
-import os,re,shutil,socket,ssl,subprocess,sys,threading,time
+import json,os,re,shutil,socket,ssl,subprocess,sys,threading,time
 HERE=os.path.dirname(os.path.abspath(__file__))
 from playwright.sync_api import sync_playwright
 from common import hire,SLICED
@@ -42,7 +42,7 @@ class Road:
         s.live=[]
 road=Road()
 llm=subprocess.Popen([sys.executable,HERE+'/llm.py']); app=subprocess.Popen([os.environ.get('HENCH','/tmp/hench')]+['--serve','--hidden']*(sys.platform=='darwin'),env={**os.environ,'HENCH_DATA':D+'/data',**({} if sys.platform=='darwin' else {'HOME':D}), # without its own home a Mac has no keychain, and asks for one
-    'HENCH_TAILSCALE':D+'/tailscale','HENCH_OPENED':D+'/opened'},stdout=subprocess.PIPE,text=True); url=re.search(r'http\S+',app.stdout.readline())[0]
+    'HENCH_VOICE':HERE+'/voice_fake.py','HENCH_TAILSCALE':D+'/tailscale','HENCH_OPENED':D+'/opened'},stdout=subprocess.PIPE,text=True); url=re.search(r'http\S+',app.stdout.readline())[0]
 threading.Thread(target=lambda:[0 for _ in app.stdout],daemon=True).start()
 # Everything you can press has to be on the screen, or in something that scrolls to it, and big enough for a thumb.
 FITS="""()=>{const top=document.querySelector('dialog[open]:last-of-type')||document.body,out=[]
@@ -68,7 +68,7 @@ try:
         link=cv2.QRCodeDetector().detectAndDecode(cv2.imread(O+'/01-qr.png'))[0]; ok(link.startswith(f'https://{HOST}:4648/phone?c='),'a camera can read it: '+link)
     except ImportError: link='https://'+HOST+':4648/phone?c='+pc.inner_text('dialog .mono').replace('-','')
     # the phone
-    kind=getattr(p,os.environ.get('BROWSER','chromium')); b=kind.launch(args=['--ignore-certificate-errors','--no-proxy-server'] if kind.name=='chromium' else [])
+    kind=getattr(p,os.environ.get('BROWSER','chromium')); b=kind.launch(args=['--ignore-certificate-errors','--no-proxy-server','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream'] if kind.name=='chromium' else [])
     UA='Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Mobile/15E148 Safari/604.1'
     look=dict(viewport={'width':375,'height':812},device_scale_factor=2,is_mobile=True,has_touch=True,user_agent=UA,ignore_https_errors=True,color_scheme='dark')
     n=[1]
@@ -103,7 +103,7 @@ try:
     for t in ['Routines','Bot settings','Knows','Files','Usage']: g.tap(f'main .tabs button:text-is("{t}")'); S(g,t.lower().replace(' ','-'))
     g.tap('.pill .tabs button:text-is("Routines")'); g.tap('.gr header .act >> nth=0'); S(g,'new-routine'); g.evaluate("document.querySelectorAll('dialog').forEach(d=>d.close())"); g.tap('.pill .tabs button:text-is("Chat")')
     g.tap('.foot [aria-label^=Settings]')
-    for t in ['General','Devices','AI models','Bot','Permissions','Vault','Report a bug']:
+    for t in ['General','Devices','AI models','Bot','Permissions','Vault','Report a bug','Dictation']:
         g.tap(f'.set nav button:text-is("{t}")'); S(g,'set-'+t.lower().replace(' ','-'))
         if t=='General':
             ok(not re.search('Quit|Ctrl|Open at login|Check now',g.inner_text('.set')),"nothing about a computer you're not at")
@@ -124,6 +124,15 @@ try:
         g.evaluate("moved=0"); g.evaluate(KB,[700,24]); g.wait_for_timeout(700); r=g.evaluate(IS); ok(r[0]==812 and r[2]==0 and g.evaluate('moved')>0,f'also when the phone still says it is short and shoved up {r}'); g.evaluate("window.scrollTo=__s"); g.evaluate(KB,[None,None]); idle(); ok('hey' in g.inner_text('.log .msg.me >> nth=-1'),'and it was sent')
     # The whole screen from the home screen: only real page content that tall gets it (WebKit bug 301108), so nothing it stands in may be fixed. No test browser runs from a home screen, so its rules are switched on by hand.
     r=g.evaluate("""()=>{const m=[...document.styleSheets].flatMap(s=>[...s.cssRules]).filter(r=>r.conditionText?.includes('display-mode: standalone')),e=document.createElement('style');e.textContent=m.flatMap(r=>[...r.cssRules].map(x=>x.cssText)).join('');document.head.append(e);const o=[m.length,getComputedStyle(document.documentElement).height,document.body.offsetHeight,getComputedStyle(document.body).position,document.documentElement.scrollHeight];e.remove();return o}"""); ok(r==[1,'812px',812,'absolute',812],'the page itself is as tall as the screen %s'%r)
+    # talking: the phone records, the computer writes
+    if kind.name=='chromium': # only this one has a pretend microphone
+        g.wait_for_timeout(400); g.fill('.comp textarea','hey'); g.tap('.comp [aria-label=Talk]'); g.wait_for_selector('.note:has-text("Pick a model first")'); g.wait_for_selector('.set h2:has-text("Dictation")'); ok(g.input_value('.comp textarea')=='hey','without a model it says so, opens the page for it and keeps what you typed'); S(g,'talk-no-model')
+        g.tap('.ln:has-text("Base") .btn'); g.wait_for_selector('.ln:has-text("Base") .pct'); g.wait_for_selector('.ln:has-text("Base") >> text=In use',timeout=9000); ok('Tap the microphone' in g.inner_text('.set'),'the model comes, and it says what to do next'); g.tap('.closer')
+        g.tap('.comp [aria-label=Talk]'); g.wait_for_timeout(1900); S(g,'talking'); ok(g.locator('.comp textarea').count()==0 and g.evaluate("Math.max(...[...document.querySelectorAll('.bars i')].map(i=>i.offsetHeight))")>5,'the bars move with your voice')
+        g.tap('[aria-label="Done talking"]'); g.wait_for_selector('text=Writing it down'); S(g,'writing-it-down'); g.wait_for_selector('.comp textarea'); ok(g.input_value('.comp textarea')=='hey Tell Snoop to check the mail.','it goes behind what was typed: '+g.input_value('.comp textarea')); S(g,'said')
+        told=open(D+'/data/voice/told').read(); w=json.loads([l for l in told.splitlines() if '"wav"' in l][-1]); ok(w[1:4]==[16000,1,2] and 1<w[4]<4,f'the recording arrives the way the engine wants it {w}'); ok(not [f for f in os.listdir('/tmp') if f.startswith('hench-said-')],'and is gone after')
+        g.fill('.comp textarea',''); g.tap('.comp [aria-label=Talk]'); g.wait_for_timeout(500); g.tap('.comp [aria-label=Cancel]'); g.wait_for_timeout(900); ok(g.input_value('.comp textarea')=='' and open(D+'/data/voice/told').read().count('"wav"')==1,'cancel sends nothing')
+        ok('hotkeys can only' in g.evaluate("import('/lib.js').then(l=>l.api('voice',{do:'on',on:true})).catch(e=>e.message)"),"a phone can't switch on the computer's hotkeys")
     # light mode
     api('config',{'set':{'theme':'light'}}); g.wait_for_timeout(500); S(g,'light'); g.tap('.foot [aria-label^=Settings]'); S(g,'light-settings'); g.tap('.closer'); api('config',{'set':{'theme':'dark'}})
     # Tailscale goes off and comes back

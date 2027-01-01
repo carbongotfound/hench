@@ -12,15 +12,15 @@ codesign --verify --deep out/Hench.app; [ "$(out/Hench.app/Contents/MacOS/Hench 
 open --env HENCH_DATA="$HENCH_DATA" out/Hench.app; until_is "$v" 30; sleep 8
 pgrep -x HenchWindow || { echo "FAIL: no window"; exit 1; }
 screencapture -x out/mac-window.png || true
-# While a bot uses the screen, macOS thinks the app is open already. A click on its icon still has to open the window, or bring it to the front.
-export HENCH_DATA; S=out/Hench.app/Contents/MacOS/HenchScreen
-for how in "" --esc; do
-  pkill -x HenchWindow; sleep 2; (sleep 60 | exec "$S" $how) & sleep 4; pgrep -x HenchScreen || echo "($how needs a permission this Mac didn't give)"
-  open out/Hench.app; sleep 8; pgrep -x HenchWindow || { echo "FAIL: no window with HenchScreen $how running"; exit 1; }
+# While a bot uses the screen or dictation is on, macOS thinks the app is open already. A click on its icon still has to open the window, or bring it to the front.
+export HENCH_DATA; export DICTATION_HOME="$t/voice"; mkdir "$DICTATION_HOME"; echo '{"model":"base.en-q5_1","version":2}' > "$DICTATION_HOME/settings.json"
+for how in HenchScreen "HenchScreen --esc" "HenchVoice --on"; do
+  pkill -x HenchWindow; sleep 2; (sleep 60 | exec out/Hench.app/Contents/MacOS/$how) >/dev/null & sleep 4; pgrep -x "${how%% *}" || echo "($how needs a permission this Mac didn't give)"
+  open out/Hench.app; sleep 8; pgrep -x HenchWindow || { echo "FAIL: no window with $how running"; exit 1; }
   open -a Calculator; sleep 4; open out/Hench.app; sleep 5; p=$(lsappinfo info -only pid "$(lsappinfo front)" | tr -dc 0-9)
-  ps -o comm= -p "$p" | grep -q HenchWindow || { echo "FAIL: in front is $(ps -o comm= -p "$p")"; exit 1; }
+  ps -o comm= -p "$p" | grep -q HenchWindow || { echo "FAIL: with $how in front is $(ps -o comm= -p "$p")"; exit 1; }
   [ "$(pgrep -x HenchWindow | wc -l)" -eq 1 ] || { echo "FAIL: more than one window"; exit 1; }
-  pkill -x HenchScreen; pkill -x Calculator; echo "icon opens the window with HenchScreen $how"
+  pkill -x "${how%% *}"; pkill -x Calculator; echo "icon opens the window with $how"
 done
 pkill -x HenchWindow; pkill -x Hench; sleep 2
 
